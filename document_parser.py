@@ -1074,6 +1074,96 @@ def merge_building_registers(title_data: Dict[str, Any], exclusive_data: Dict[st
     return merged
 
 
+def merge_crawled_and_document_data(crawled_data: Dict[str, Any], doc_data: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    [핵심 스마트 융합 함수: 네이버 크롤링 + 건축물대장 융합 모드]
+    네이버 매물 크롤링 데이터와 건축물대장(표제부/전유부) 데이터를 결합하되,
+    공인중개사법상 법적 책임이 따르는 [공부상 항목]은 건축물대장 기준을 100% 최우선(Master)으로 적용하고,
+    네이버에만 있는 거래금액, 거래형태, 방향, 매물특징, 관리비 등은 네이버 데이터를 유지합니다.
+    공부상 미확인 항목은 임의의 추정값을 넣지 않고 '공부상 미기재'로 안전하게 표기합니다.
+    """
+    merged = dict(crawled_data or {})
+    if not doc_data:
+        # doc_data가 없더라도, 공부상 필수 항목 중 누락된 것은 '공부상 미기재'로 안전 보정
+        if not merged.get("parking") or str(merged.get("parking")).strip() in ["-", "0대", "총 0대", "없음"]:
+            merged["parking"] = "공부상 미기재 (주차불가)"
+        if not merged.get("approval_date") or str(merged.get("approval_date")).strip() in ["-", "미상"]:
+            merged["approval_date"] = "공부상 미기재"
+        return merged
+
+    # 1. 건축물대장 기준 100% 최우선 덮어쓰기 항목들 (공부상 법적 기재사항)
+    # 소재지, 전용면적, 공급면적, 층수, 건축물용도, 주구조, 사용승인일, 주차대수, 세대수
+    if doc_data.get("location"):
+        merged["location"] = doc_data["location"]
+    if doc_data.get("area_exclusive"):
+        merged["area_exclusive"] = doc_data["area_exclusive"]
+    if doc_data.get("area_supply"):
+        merged["area_supply"] = doc_data["area_supply"]
+    elif doc_data.get("area_exclusive") and not merged.get("area_supply"):
+        merged["area_supply"] = doc_data["area_exclusive"]
+
+    # 층수: 대장의 해당층/총층이 온전하면 대장 우선, 대장에 해당층만 있으면 크롤링 총층과 결합
+    if doc_data.get("floor_info"):
+        d_fl = str(doc_data["floor_info"]).strip()
+        if "/" in d_fl:
+            merged["floor_info"] = d_fl
+        elif merged.get("floor_info") and "/" in str(merged["floor_info"]):
+            tot_fl = str(merged["floor_info"]).split("/")[-1].strip()
+            merged["floor_info"] = f"{d_fl} / {tot_fl}"
+        else:
+            merged["floor_info"] = d_fl
+
+    if doc_data.get("building_use"):
+        merged["building_use"] = doc_data["building_use"]
+    if doc_data.get("structure"):
+        merged["structure"] = doc_data["structure"]
+    if doc_data.get("approval_date"):
+        merged["approval_date"] = doc_data["approval_date"]
+
+    # 세대수: 건축물대장에 해당면적 세대수 또는 총세대수가 있으면 대장 우선!
+    if doc_data.get("households"):
+        merged["households"] = doc_data["households"]
+
+    # 주차대수: 건축물대장 우선 반영, 대장에 없거나 0대이면 '공부상 미기재 (주차불가)'
+    if doc_data.get("parking"):
+        p_val = str(doc_data["parking"]).strip()
+        if p_val in ["0대", "총 0대", "없음", "-"]:
+            merged["parking"] = "공부상 미기재 (주차불가)"
+        else:
+            merged["parking"] = p_val
+    elif not merged.get("parking") or str(merged.get("parking")).strip() in ["-", "0대", "총 0대", "없음"]:
+        merged["parking"] = "공부상 미기재 (주차불가)"
+
+    # 사용승인일 미기재 안전 보정
+    if not merged.get("approval_date") or str(merged.get("approval_date")).strip() in ["-", "미상"]:
+        merged["approval_date"] = "공부상 미기재"
+
+    # 동/호수 및 메인 타이틀 정밀 보정
+    if doc_data.get("dong_name"):
+        merged["dong_name"] = doc_data["dong_name"]
+    if doc_data.get("ho_name"):
+        merged["ho_name"] = doc_data["ho_name"]
+        if doc_data.get("dong_name"):
+            merged["sub_title"] = f"{doc_data['dong_name']} {doc_data['ho_name']}"
+    if doc_data.get("main_title") and not merged.get("main_title"):
+        merged["main_title"] = doc_data["main_title"]
+
+    # 썸네일 spec lines 갱신
+    if merged.get("floor_info"):
+        merged["spec_line1"] = merged["floor_info"]
+    if merged.get("area_exclusive"):
+        s_area = merged.get("area_supply", merged["area_exclusive"])
+        merged["spec_line2"] = f"공급 {s_area}㎡ / 전용 {merged['area_exclusive']}㎡"
+    if merged.get("room_bath"):
+        merged["spec_line3"] = merged["room_bath"]
+    if merged.get("move_in_date"):
+        merged["spec_line4"] = merged["move_in_date"]
+    if merged.get("direction"):
+        merged["spec_line5"] = merged["direction"]
+
+    return merged
+
+
 def parse_general_building_register(text: str) -> Dict[str, Any]:
     """
     일반건축물대장 (단독주택 / 상가주택 / 꼬마빌딩 등) 파서

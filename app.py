@@ -79,6 +79,7 @@ from document_parser import (
     parse_building_register_exclusive,
     merge_building_registers,
     merge_building_and_land_documents,
+    merge_crawled_and_document_data,
     identify_document_type,
     extract_pages_text_from_pdf
 )
@@ -97,17 +98,25 @@ try:
         collect_current_session_data,
         render_quick_save_bar
     )
-except (ImportError, AttributeError):
-    import importlib
-    import storage_manager
-    importlib.reload(storage_manager)
-    from storage_manager import (
-        render_tab_storage,
-        restore_listing_to_session,
-        save_listing_record,
-        collect_current_session_data,
-        render_quick_save_bar
-    )
+except Exception as _sm_err:
+    try:
+        import importlib
+        import storage_manager
+        importlib.reload(storage_manager)
+        from storage_manager import (
+            render_tab_storage,
+            restore_listing_to_session,
+            save_listing_record,
+            collect_current_session_data,
+            render_quick_save_bar
+        )
+    except Exception as _sm_err2:
+        def render_tab_storage(*args, **kwargs):
+            st.error(f"보관함 모듈 로드 오류: {_sm_err2}")
+        def restore_listing_to_session(*args, **kwargs): return False
+        def save_listing_record(*args, **kwargs): return (False, "보관함 모듈 로드 실패", "")
+        def collect_current_session_data(*args, **kwargs): return ({}, {}, {}, "001")
+        def render_quick_save_bar(*args, **kwargs): pass
 
 from collections import OrderedDict
 
@@ -1950,9 +1959,29 @@ def apply_crawled_or_doc_data(data: dict, clean_previous: bool = True):
     if data.get("floor_info"): safe_set_session_state("ad_floor_info", str(data["floor_info"]))
     if data.get("room_bath"): safe_set_session_state("ad_room_bath", str(data["room_bath"]))
     if data.get("building_use"): safe_set_session_state("ad_building_use", str(data["building_use"]))
-    if data.get("approval_date"): safe_set_session_state("ad_approval_date", str(data["approval_date"]))
-    if data.get("households"): safe_set_session_state("ad_households", str(data["households"]))
-    if data.get("parking"): safe_set_session_state("ad_parking", str(data["parking"]))
+    
+    # 사용승인일 (공부상 미확인 시 '공부상 미기재'로 안전 처리)
+    if data.get("approval_date") and str(data["approval_date"]).strip() not in ["-", "미상", "확인불가"]:
+        safe_set_session_state("ad_approval_date", str(data["approval_date"]))
+    elif clean_previous:
+        safe_set_session_state("ad_approval_date", "공부상 미기재")
+
+    # 세대수 (해당면적 세대수)
+    if data.get("households") and str(data["households"]).strip() not in ["-", "미상", "확인불가"]:
+        safe_set_session_state("ad_households", str(data["households"]))
+    elif clean_previous:
+        safe_set_session_state("ad_households", "공부상 미기재")
+
+    # 총주차대수 (공부상 미기재 방어: 0대이거나 정보가 없으면 '공부상 미기재 (주차불가)' 또는 '공부상 미기재' 표기)
+    if data.get("parking"):
+        p_str = str(data["parking"]).strip()
+        if p_str in ["0대", "총 0대", "없음", "-"]:
+            safe_set_session_state("ad_parking", "공부상 미기재 (주차불가)")
+        else:
+            safe_set_session_state("ad_parking", p_str)
+    elif clean_previous:
+        safe_set_session_state("ad_parking", "공부상 미기재")
+
     if data.get("trade_type"): safe_set_session_state("ad_trade_type", str(data["trade_type"]))
     if data.get("price_text"): safe_set_session_state("ad_price_text", str(data["price_text"]))
     if data.get("direction"): safe_set_session_state("ad_direction", str(data["direction"]))
@@ -2024,10 +2053,14 @@ def apply_commercial_crawled_or_doc_data(data: dict):
         safe_set_session_state("comm_ad_zone_district", str(data["zone_district"]).strip())
     if data.get("structure"):
         safe_set_session_state("comm_ad_structure", str(data["structure"]).strip())
-    if data.get("approval_date") and str(data["approval_date"]).strip() != "-":
+    if data.get("approval_date") and str(data["approval_date"]).strip() not in ["-", "미상", "확인불가"]:
         safe_set_session_state("comm_ad_approval_date", str(data["approval_date"]).strip())
-    if data.get("parking") and str(data["parking"]).strip() != "-":
+    else:
+        safe_set_session_state("comm_ad_approval_date", "공부상 미기재")
+    if data.get("parking") and str(data["parking"]).strip() not in ["-", "0대", "총 0대", "없음"]:
         safe_set_session_state("comm_ad_parking", str(data["parking"]))
+    else:
+        safe_set_session_state("comm_ad_parking", "공부상 미기재 (주차불가)")
     if data.get("trade_type"):
         safe_set_session_state("comm_ad_trade_type", str(data["trade_type"]))
     if data.get("price_text"):
@@ -2201,12 +2234,45 @@ def render_smart_autocomplete_console(target_prop_type="apt"):
                 st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
                 top_btn_crawl = st.button("🚀 실시간 크롤링 시도", type="primary", use_container_width=True, key="top_btn_crawl_run")
 
+            top_crawl_bldg_doc = st.file_uploader(
+                "📄 [선택] 건축물대장(표제부/전유부) PDF 함께 올리기 (대장 기준 최우선 반영)",
+                type=["pdf"],
+                accept_multiple_files=True,
+                help="매물번호와 건축물대장 PDF를 함께 올리시면, 가격/방향 등은 네이버에서 가져오고 소재지/면적/층수/주차/세대수/준공일 등 법적 필수 항목은 건축물대장 기준으로 100% 최우선 반영됩니다.",
+                key="top_crawl_with_bldg_doc_pdf"
+            )
+
             if top_btn_crawl:
                 if top_article_val.strip():
                     with st.spinner("네이버 부동산 매물 정보 실시간 조회 중..."):
                         is_ok, msg, c_data = crawl_naver_article(top_article_val.strip())
                         if is_ok:
-                            queue_state_update("apply_apt", data=c_data, clean_previous=True, success_msg=f"🎉 {msg} 즉시 자동 반영되었습니다.")
+                            applied_data = c_data
+                            extra_note = ""
+                            if top_crawl_bldg_doc:
+                                with st.spinner("함께 업로드된 건축물대장 PDF 분석 및 대장 최우선 병합 중..."):
+                                    try:
+                                        if len(top_crawl_bldg_doc) == 1:
+                                            _, doc_res, _ = parse_official_document(top_crawl_bldg_doc[0], top_crawl_bldg_doc[0].name)
+                                        else:
+                                            t_data, e_data, o_data = {}, {}, {}
+                                            for uf in top_crawl_bldg_doc:
+                                                p_t, p_r, _ = parse_official_document(uf, uf.name)
+                                                if "전유부" in p_t: e_data.update(p_r)
+                                                elif "표제부" in p_t: t_data.update(p_r)
+                                                else: o_data.update(p_r)
+                                            if t_data and e_data:
+                                                doc_res = merge_building_registers(t_data, e_data)
+                                            else:
+                                                doc_res = {**t_data, **e_data, **o_data}
+                                        if doc_res:
+                                            applied_data = merge_crawled_and_document_data(c_data, doc_res)
+                                            extra_note = " 🏛️ [건축물대장 최우선 반영 완료: 법적 항목 100% 대장 기준]"
+                                    except Exception as doc_err:
+                                        extra_note = f" (※ 건축물대장 분석 알림: {doc_err})"
+
+                            action_key = f"apply_{target_prop_type}"
+                            queue_state_update(action_key, data=applied_data, clean_previous=True, success_msg=f"🎉 {msg}{extra_note} 즉시 자동 반영되었습니다.")
                         else:
                             st.error(f"⚠️ {msg}")
                 else:
@@ -4140,13 +4206,45 @@ def render_tab_apt_ad():
                 st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
                 btn_do_crawl = st.button("🚀 1초 크롤링 시도", type="primary", use_container_width=True, key="btn_crawl_naver")
 
+            up_crawl_bldg_doc = st.file_uploader(
+                "📄 [선택] 건축물대장(표제부/전유부) PDF 함께 올리기 (건축물대장 기준 최우선 반영)",
+                type=["pdf"],
+                accept_multiple_files=True,
+                help="매물 번호와 건축물대장 PDF를 함께 올리시면, 가격/방향/관리비 등은 네이버에서 가져오고 소재지/면적/층수/주차/세대수/준공일 등 법적 필수 항목은 건축물대장 기준으로 100% 최우선 반영됩니다.",
+                key="crawl_with_bldg_doc_pdf"
+            )
+
             if btn_do_crawl:
                 if input_article_val.strip():
                     with st.spinner("네이버 부동산 매물 정보 실시간 조회 중..."):
                         is_ok, msg, c_data = crawl_naver_article(input_article_val.strip())
                         if is_ok:
-                            maint_note = "" if c_data.get("maintenance_fee") else " (※ 네이버 보안 정책상 관리비 금액만 암호화 분리되어 있어 부과기준만 먼저 채워졌습니다. 아래 '05. 월 관리비' 칸에 금액만 입력해 주세요!)"
-                            queue_state_update("apply_apt", data=c_data, clean_previous=True, success_msg=f"🎉 {msg} 16대 점검항목과 썸네일에 즉시 자동 반영되었습니다.{maint_note}", target_tab="📝 ③ 아파트 중개대상물 표시")
+                            applied_data = c_data
+                            extra_note = ""
+                            if up_crawl_bldg_doc:
+                                with st.spinner("함께 업로드된 건축물대장 PDF 분석 및 대장 최우선 병합 중..."):
+                                    try:
+                                        if len(up_crawl_bldg_doc) == 1:
+                                            _, doc_res, _ = parse_official_document(up_crawl_bldg_doc[0], up_crawl_bldg_doc[0].name)
+                                        else:
+                                            t_data, e_data, o_data = {}, {}, {}
+                                            for uf in up_crawl_bldg_doc:
+                                                p_t, p_r, _ = parse_official_document(uf, uf.name)
+                                                if "전유부" in p_t: e_data.update(p_r)
+                                                elif "표제부" in p_t: t_data.update(p_r)
+                                                else: o_data.update(p_r)
+                                            if t_data and e_data:
+                                                doc_res = merge_building_registers(t_data, e_data)
+                                            else:
+                                                doc_res = {**t_data, **e_data, **o_data}
+                                        if doc_res:
+                                            applied_data = merge_crawled_and_document_data(c_data, doc_res)
+                                            extra_note = " 🏛️ [건축물대장 최우선 병합 완료: 소재지·면적·층수·주차·세대수·준공일 등 법적 기재사항 100% 대장 기준 반영]"
+                                    except Exception as doc_err:
+                                        extra_note = f" (※ 건축물대장 분석 알림: {doc_err})"
+
+                            maint_note = "" if applied_data.get("maintenance_fee") else " (※ 네이버 보안 정책상 관리비 금액만 암호화 분리되어 있어 부과기준만 먼저 채워졌습니다. 아래 '05. 월 관리비' 칸에 금액만 입력해 주세요!)"
+                            queue_state_update("apply_apt", data=applied_data, clean_previous=True, success_msg=f"🎉 {msg}{extra_note} 16대 점검항목과 썸네일에 즉시 자동 반영되었습니다.{maint_note}", target_tab="📝 ③ 아파트 중개대상물 표시")
                         else:
                             st.error(f"⚠️ {msg}")
                 else:
