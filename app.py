@@ -1203,22 +1203,23 @@ st.markdown("""
     /* ==================================================== */
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > div[role="tablist"],
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > [data-baseweb="tab-list"] {
-        gap: 50px !important;
+        gap: 24px !important;
         background-color: #F8FAFC !important;
-        padding: 14px 24px !important;
+        padding: 12px 20px !important;
         border-radius: 18px !important;
-        margin-bottom: 28px !important;
+        margin-bottom: 26px !important;
         display: flex !important;
         align-items: center !important;
         border: 1.5px solid #E2E8F0 !important;
         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.04) !important;
+        overflow-x: auto !important;
     }
 
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > div[role="tablist"] > div[role="tab"],
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > [data-baseweb="tab-list"] > [data-baseweb="tab"] {
-        height: 76px !important;
-        min-height: 76px !important;
-        padding: 0 32px !important;
+        height: 70px !important;
+        min-height: 70px !important;
+        padding: 0 22px !important;
         border-radius: 14px !important;
         background-color: transparent !important;
         transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
@@ -1227,12 +1228,13 @@ st.markdown("""
         display: flex !important;
         align-items: center !important;
         justify-content: center !important;
+        white-space: nowrap !important;
     }
 
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > div[role="tablist"] > div[role="tab"] *,
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > div[role="tablist"] > div[role="tab"] p,
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > [data-baseweb="tab-list"] > [data-baseweb="tab"] * {
-        font-size: 38px !important;
+        font-size: 30px !important;
         font-weight: 800 !important;
         line-height: 1.3 !important;
         color: #475569 !important;
@@ -5656,7 +5658,234 @@ def render_tab_factory_ad():
 
 
 # ====================================================
-# 🌟 최상위 3대 메인 메뉴 탭: 썸네일 / 창문부착용A4 / 중개대상물표시
+# [ 탭 4 ] 이미지 ➔ HTML 블로그 서식 변환기 전용 메인 탭
+# ====================================================
+def render_tab_image_to_html():
+    """
+    [메인 대메뉴 탭] 🖼️ 이미지 ➔ HTML 블로그 서식 변환기 전용 화면:
+    1) 매물 사진, 평면도, 안내 포스터 등 임의의 이미지를 올리면 Base64 내장형 반응형 HTML 코드로 1초 완성
+    2) [📋 HTML 코드 복사] 및 [💾 이미지 HTML (.html) 단독 다운로드] 제공
+    3) 매물 번호/종류 연동을 통한 4종 일괄 다운로드(ZIP) 번들 세션 자동 연동
+    """
+    import base64
+    import io
+    from PIL import Image
+
+    st.markdown("""
+    <div style="background: linear-gradient(135deg, #1E293B 0%, #0F172A 100%); border-left: 5px solid #3B82F6; padding: 18px 24px; border-radius: 12px; margin-bottom: 22px; color: #FFFFFF; box-shadow: 0 4px 16px rgba(15, 23, 42, 0.15);">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+            <div>
+                <span style="font-size: 20px; font-weight: 800; color: #60A5FA;">
+                    🖼️ 이미지 ➔ HTML 블로그 서식 변환기
+                </span><br/>
+                <span style="font-size: 13.5px; color: #CBD5E1; margin-top: 5px; display:inline-block; line-height: 1.5;">
+                    매물 현장 사진, 내부 인테리어, 평면도, 단지 배치도, 홍보 포스터 등 임의의 이미지 파일을 올리시면 네이버 블로그에 최적화된 <b>반응형 HTML 코드</b>로 즉시 변환해 드립니다.
+                </span>
+            </div>
+            <span style="background: #2563EB; color: #FFFFFF; font-size: 13px; font-weight: 800; padding: 6px 14px; border-radius: 20px; letter-spacing: -0.3px;">
+                블로그 전용 원클릭 변환
+            </span>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    c_opt1, c_opt2 = st.columns([1, 1])
+    with c_opt1:
+        selected_prop_type = st.selectbox(
+            "연동할 매물 종류 선택 (선택 시 4종 일괄 다운로드에 자동 연동)",
+            options=["apt", "comm", "house", "factory"],
+            format_func=lambda x: {"apt": "🏢 아파트", "comm": "🏬 상가", "house": "🏡 주택", "factory": "🏭 공장"}.get(x, x),
+            key="img_conv_main_prop_type"
+        )
+    with c_opt2:
+        default_no = str(st.session_state.get("item_no") or st.session_state.get(f"{selected_prop_type}_item_no") or "2664012103")
+        target_item_no = st.text_input("매물번호 (선택)", value=default_no, key="img_conv_main_item_no", placeholder="매물번호")
+
+    st.markdown("<br/>", unsafe_allow_html=True)
+
+    uploaded_img = st.file_uploader(
+        "변환할 이미지 파일을 끌어다 놓거나 선택하세요 (PNG, JPG, JPEG, WEBP, GIF)",
+        type=["png", "jpg", "jpeg", "webp", "gif"],
+        key="img_conv_main_uploader",
+        help="외부 이미지 호스팅 없이 네이버 블로그 본문 어디서든 100% 안전하게 열리는 Base64 데이터 URI 내장 HTML 코드로 변환됩니다."
+    )
+
+    if uploaded_img is not None:
+        try:
+            raw_bytes = uploaded_img.getvalue()
+            f_ext = uploaded_img.name.split(".")[-1].lower()
+            mime_map = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp", "gif": "image/gif", "png": "image/png"}
+            mime_type = mime_map.get(f_ext, "image/png")
+
+            # PIL 검증 및 해상도 확인
+            try:
+                pil_img = Image.open(io.BytesIO(raw_bytes))
+                img_w, img_h = pil_img.size
+            except Exception:
+                img_w, img_h = 1080, 1080
+
+            b64_str = base64.b64encode(raw_bytes).decode("ascii")
+            data_uri = f"data:{mime_type};base64,{b64_str}"
+
+            # 스타일 옵션 바
+            st.markdown("<div style='font-size:13px; font-weight:700; color:#334155; margin:12px 0 6px 0;'>🎨 HTML 서식 스타일 옵션</div>", unsafe_allow_html=True)
+            col_s1, col_s2, col_s3 = st.columns(3)
+            with col_s1:
+                align_opt = st.selectbox("이미지 정렬", ["가운데 정렬 (권장)", "왼쪽 정렬", "오른쪽 정렬"], key="img_conv_align")
+            with col_s2:
+                max_w_opt = st.selectbox("최대 너비", ["100% (화면 맞춤 반응형)", "1080px (고화질 원본)", "800px (블로그 본문 표준)", "600px (컴팩트)"], key="img_conv_maxw")
+            with col_s3:
+                radius_opt = st.selectbox("모서리 효과", ["둥근 모서리 (8px, 세련됨)", "원형 라운드 (16px)", "각진 모서리 (0px)"], key="img_conv_radius")
+
+            align_val = "center" if "가운데" in align_opt else ("left" if "왼쪽" in align_opt else "right")
+            max_w_val = "100%" if "100%" in max_w_opt else ("1080px" if "1080px" in max_w_opt else ("800px" if "800px" in max_w_opt else "600px"))
+            radius_val = "8px" if "8px" in radius_opt else ("16px" if "16px" in radius_opt else "0px")
+
+            # 블로그 본문 삽입용 HTML 스니펫
+            html_snippet = f'''<div style="text-align: {align_val}; margin: 20px 0; padding: 10px 0;">
+    <img src="{data_uri}" alt="매물 이미지 No.{target_item_no}" style="max-width: {max_w_val}; width: auto; height: auto; border-radius: {radius_val}; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12); display: inline-block;" />
+</div>'''
+
+            # 독립 실행형 완성본 .html 파일
+            prop_kr = {"apt": "아파트", "comm": "상가", "house": "주택", "factory": "공장"}.get(selected_prop_type, "매물")
+            standalone_html = f'''<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>[{prop_kr} No.{target_item_no}] 매물 이미지</title>
+    <style>
+        body {{
+            margin: 0;
+            padding: 30px 15px;
+            background-color: #F8FAFC;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: -apple-system, BlinkMacSystemFont, "Malgun Gothic", "맑은 고딕", sans-serif;
+        }}
+        .card {{
+            max-width: 1080px;
+            width: 100%;
+            text-align: center;
+            background: #FFFFFF;
+            padding: 24px;
+            border-radius: 14px;
+            box-shadow: 0 4px 24px rgba(0,0,0,0.08);
+        }}
+        img {{
+            max-width: 100%;
+            height: auto;
+            border-radius: {radius_val};
+            box-shadow: 0 2px 12px rgba(0,0,0,0.06);
+        }}
+    </style>
+</head>
+<body>
+    <div class="card">
+        <h3 style="color:#0F172A; margin-top:0; margin-bottom:18px;">[{prop_kr} No.{target_item_no}] 매물 이미지</h3>
+        <img src="{data_uri}" alt="매물 이미지" />
+    </div>
+</body>
+</html>'''
+
+            standalone_bytes = standalone_html.encode("utf-8")
+            clean_fn = f"이미지변환_{prop_kr}_{target_item_no}.html"
+
+            # 4종 일괄 다운로드 캐시 자동 동기화
+            st.session_state[f"_bundle_image_html_bytes_{selected_prop_type}"] = (standalone_bytes, clean_fn)
+            st.session_state[f"_bundle_image_html_code_{selected_prop_type}"] = html_snippet
+
+            st.markdown("<br/>", unsafe_allow_html=True)
+
+            # 좌우 2분할 (좌: 이미지 미리보기 / 우: HTML 코드 & 액션)
+            col_view1, col_view2 = st.columns([1, 1])
+            with col_view1:
+                st.markdown("#### 🖼️ 변환된 이미지 미리보기")
+                st.image(raw_bytes, caption=f"{uploaded_img.name} ({img_w}×{img_h}px · {len(raw_bytes)//1024:,} KB)", use_container_width=True)
+
+            with col_view2:
+                st.markdown("#### 📄 생성된 네이버 블로그 HTML 코드")
+                st.caption("아래 코드를 복사하여 블로그 스마트에디터 HTML 모드나 서식에 넣으시면 이미지가 깨짐 없이 바로 출력됩니다.")
+                st.code(html_snippet[:400] + "\n... [중략: 고화질 Base64 이미지 데이터 내장] ...\n" + html_snippet[-80:], language="html")
+
+                c_ac1, c_ac2 = st.columns(2)
+                with c_ac1:
+                    b64_for_copy = base64.b64encode(html_snippet.encode("utf-8")).decode("ascii")
+                    copy_script = f"""
+                    <!DOCTYPE html>
+                    <html>
+                    <head><meta charset="utf-8">
+                    <style>
+                        body {{ margin:0; padding:0; overflow:hidden; }}
+                        .btn {{
+                            width: 100%;
+                            height: 44px;
+                            background-color: #2563EB;
+                            color: white;
+                            border: none;
+                            border-radius: 8px;
+                            font-family: -apple-system, BlinkMacSystemFont, 'Malgun Gothic', sans-serif;
+                            font-size: 14px;
+                            font-weight: 800;
+                            display: flex;
+                            justify-content: center;
+                            align-items: center;
+                            gap: 8px;
+                            cursor: pointer;
+                            box-shadow: 0 4px 12px rgba(37,99,235,0.28);
+                            transition: all 0.2s;
+                        }}
+                        .btn:hover {{ background-color: #1D4ED8; }}
+                    </style>
+                    </head>
+                    <body>
+                    <button id="copyBtn" class="btn" onclick="doCopy()">
+                        <span>📋</span><span id="txt">HTML 코드 복사</span>
+                    </button>
+                    <script>
+                    function doCopy() {{
+                        var t = decodeURIComponent(escape(window.atob('{b64_for_copy}')));
+                        if (navigator.clipboard) {{
+                            navigator.clipboard.writeText(t).then(function() {{
+                                var b = document.getElementById('copyBtn');
+                                var txt = document.getElementById('txt');
+                                b.style.backgroundColor = '#10B981';
+                                txt.innerText = '✅ 복사 완료! (블로그에 Ctrl+V)';
+                                setTimeout(function() {{
+                                    b.style.backgroundColor = '#2563EB';
+                                    txt.innerText = 'HTML 코드 복사';
+                                }}, 3000);
+                            }});
+                        }}
+                    }}
+                    </script>
+                    </body>
+                    </html>
+                    """
+                    components.html(copy_script, height=48)
+
+                with c_ac2:
+                    st.download_button(
+                        label="💾 이미지 HTML (.html) 단독 다운로드",
+                        data=standalone_bytes,
+                        file_name=clean_fn,
+                        mime="text/html",
+                        key="main_tab_img_html_dl",
+                        use_container_width=True,
+                        help="이미지 데이터가 내장된 독립 실행형 .html 파일을 다운로드합니다."
+                    )
+
+                st.success(f"🎉 **[{prop_kr} No.{target_item_no}]** 매물과 연동되었습니다! 해당 매물 탭 하단의 올인원 바에서 **[📦 4종 일괄 다운로드 (ZIP)]**도 즉시 받으실 수 있습니다.")
+
+        except Exception as e:
+            st.error(f"이미지 변환 중 오류가 발생했습니다: {e}")
+    else:
+        st.info("💡 위 업로드 칸에 사진이나 이미지 파일을 끌어다 놓으시면 즉시 블로그용 HTML 코드가 완성됩니다!")
+
+
+# ====================================================
+# 🌟 최상위 메인 메뉴 탭: 썸네일 / 창문부착용A4 / 중개대상물표시 / 이미지➔HTML / 매물보관함
 # ====================================================
 st.markdown("""
 <style>
@@ -5665,22 +5894,23 @@ st.markdown("""
     /* ==================================================== */
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > div[role="tablist"],
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > [data-baseweb="tab-list"] {
-        gap: 50px !important;
+        gap: 24px !important;
         background-color: #F8FAFC !important;
-        padding: 14px 24px !important;
+        padding: 12px 20px !important;
         border-radius: 18px !important;
-        margin-bottom: 28px !important;
+        margin-bottom: 26px !important;
         display: flex !important;
         align-items: center !important;
         border: 1.5px solid #E2E8F0 !important;
         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.04) !important;
+        overflow-x: auto !important;
     }
 
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > div[role="tablist"] > div[role="tab"],
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > [data-baseweb="tab-list"] > [data-baseweb="tab"] {
-        height: 76px !important;
-        min-height: 76px !important;
-        padding: 0 32px !important;
+        height: 70px !important;
+        min-height: 70px !important;
+        padding: 0 22px !important;
         border-radius: 14px !important;
         background-color: transparent !important;
         transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
@@ -5689,12 +5919,13 @@ st.markdown("""
         display: flex !important;
         align-items: center !important;
         justify-content: center !important;
+        white-space: nowrap !important;
     }
 
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > div[role="tablist"] > div[role="tab"] *,
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > div[role="tablist"] > div[role="tab"] p,
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > [data-baseweb="tab-list"] > [data-baseweb="tab"] * {
-        font-size: 38px !important;
+        font-size: 30px !important;
         font-weight: 800 !important;
         line-height: 1.3 !important;
         color: #475569 !important;
@@ -5794,8 +6025,8 @@ ad_sub_def = st.session_state.pop("_override_ad_sub", None)
 thumb_sub_def = st.session_state.pop("_override_thumb_sub", None)
 poster_sub_def = st.session_state.pop("_override_poster_sub", None)
 
-tab_main_thumb, tab_main_poster, tab_main_ad, tab_main_storage = safe_tabs(
-    ["🖼️ 썸네일", "🖨️ 창문부착용A4", "📋 중개대상물표시", "📁 매물보관함"],
+tab_main_thumb, tab_main_poster, tab_main_ad, tab_main_img_conv, tab_main_storage = safe_tabs(
+    ["🖼️ 썸네일", "🖨️ 창문부착용A4", "📋 중개대상물표시", "🖼️ 이미지➔HTML 변환", "📁 매물보관함"],
     default=main_def
 )
 
@@ -5840,6 +6071,9 @@ with tab_main_ad:
         render_tab_comm_ad()
     with ad_sub_factory:
         render_tab_factory_ad()
+
+with tab_main_img_conv:
+    render_tab_image_to_html()
 
 with tab_main_storage:
     render_tab_storage(safe_set_session_state, queue_state_update)
