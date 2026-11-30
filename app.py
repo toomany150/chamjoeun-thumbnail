@@ -433,6 +433,191 @@ def render_blog_html_action_bar(table_html: str, filename_base: str, key_prefix:
     """, unsafe_allow_html=True)
 
 
+def render_image_to_html_converter(prop_type: str, key_prefix: str, item_no: str = "001", clean_trade: str = "매매"):
+    """
+    중개대상물 표 옆에 나란히 배치되는 [이미지 ➔ HTML 변환기] 컴포넌트:
+    1) 사용자가 이미지(사진, 평면도, 홍보물 등)를 업로드하면 Base64 data URI HTML 코드로 즉시 변환
+    2) 변환된 이미지 미리보기 및 완성된 HTML 소스 코드 제공
+    3) [📋 이미지 HTML 복사] 원클릭 클립보드 복사 버튼 (블로그 글쓰기에 바로 붙여넣기 가능)
+    4) [💾 변환된 이미지 HTML (.html) 다운로드] 단독 다운로드 버튼
+    5) [📦 4종 일괄 다운로드(ZIP)] 번들 세션에 자동 포함 등록
+    """
+    prop_labels = {"apt": "아파트", "comm": "상가", "house": "주택", "factory": "공장"}
+    type_label = prop_labels.get(prop_type, prop_type)
+    clean_no = re.sub(r'[^\w\s-]', '', str(item_no)).strip() or "001"
+
+    st.markdown(f"""
+    <div style="background: linear-gradient(135deg, #F8FAFC 0%, #EEF2F6 100%); border: 1.5px dashed #2563EB; border-radius: 10px; padding: 14px 16px; margin-bottom: 10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+            <b style="font-size: 15px; color: #1E3A8A;">🖼️ 이미지 ➔ HTML 변환기</b>
+            <span style="background: #2563EB; color: #FFFFFF; font-size: 11px; font-weight: 700; padding: 2.5px 8px; border-radius: 10px;">블로그 서식</span>
+        </div>
+        <p style="font-size: 12px; color: #475569; margin: 0; line-height: 1.5;">
+            매물 사진이나 홍보 이미지를 올리시면 네이버 블로그에 바로 들어가는 <b>반응형 HTML 코드</b>로 즉시 변환되며, 아래 <b>[📦 4종 일괄 다운로드]</b>에도 자동 포함됩니다.
+        </p>
+    </div>
+    """, unsafe_allow_html=True)
+
+    uploaded_file = st.file_uploader(
+        f"[{type_label}] 변환할 이미지 선택 (PNG, JPG, WebP)",
+        type=["png", "jpg", "jpeg", "webp", "gif"],
+        key=f"{key_prefix}_img_uploader",
+        help="블로그 본문에 이미지 파일 대신 HTML 코드로 직접 삽입하고 싶을 때 사용하세요."
+    )
+
+    if uploaded_file is not None:
+        try:
+            img_bytes = uploaded_file.getvalue()
+            file_ext = uploaded_file.name.split(".")[-1].lower()
+            mime_type = "image/png"
+            if file_ext in ["jpg", "jpeg"]:
+                mime_type = "image/jpeg"
+            elif file_ext == "webp":
+                mime_type = "image/webp"
+            elif file_ext == "gif":
+                mime_type = "image/gif"
+
+            b64_img = base64.b64encode(img_bytes).decode("ascii")
+            data_uri = f"data:{mime_type};base64,{b64_img}"
+
+            # 블로그 본문 삽입용 반응형 HTML 스니펫
+            html_snippet = f'''<div style="text-align: center; margin: 20px 0; padding: 10px 0;">
+    <img src="{data_uri}" alt="{type_label} 매물 이미지" style="max-width: 100%; height: auto; border-radius: 8px; box-shadow: 0 4px 14px rgba(0,0,0,0.12); display: inline-block;" />
+</div>'''
+
+            # 독립 실행형 전체 HTML 파일 바이트
+            standalone_html = f'''<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{type_label} 매물 이미지 - No.{clean_no}</title>
+    <style>
+        body {{
+            margin: 0;
+            padding: 30px 15px;
+            background-color: #F8FAFC;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: -apple-system, BlinkMacSystemFont, "Malgun Gothic", sans-serif;
+        }}
+        .img-container {{
+            max-width: 1080px;
+            width: 100%;
+            text-align: center;
+            background: #FFFFFF;
+            padding: 24px;
+            border-radius: 12px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+        }}
+        img {{
+            max-width: 100%;
+            height: auto;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.06);
+        }}
+    </style>
+</head>
+<body>
+    <div class="img-container">
+        <h3 style="color:#1E293B; margin-top:0; margin-bottom:16px;">[{type_label} No.{clean_no}] 매물 이미지</h3>
+        <img src="{data_uri}" alt="{type_label} No.{clean_no} 매물 이미지" />
+    </div>
+</body>
+</html>'''
+
+            standalone_bytes = standalone_html.encode("utf-8")
+            html_filename = f"이미지변환_{type_label}_{clean_no}.html"
+
+            # 4종 일괄 다운로드 번들 캐시에 등록
+            st.session_state[f"_bundle_image_html_bytes_{prop_type}"] = (standalone_bytes, html_filename)
+            st.session_state[f"_bundle_image_html_code_{prop_type}"] = html_snippet
+
+            # 이미지 미리보기
+            st.image(img_bytes, caption=f"변환 완료: {uploaded_file.name} ({len(img_bytes)//1024:,} KB)", use_container_width=True)
+
+            c_conv1, c_conv2 = st.columns(2)
+            with c_conv1:
+                b64_snip = base64.b64encode(html_snippet.encode("utf-8")).decode("ascii")
+                copy_img_html_iframe = f"""
+                <!DOCTYPE html>
+                <html>
+                <head>
+                <meta charset="utf-8">
+                <style>
+                    body {{ margin: 0; padding: 0; overflow: hidden; }}
+                    .copy-btn {{
+                        width: 100%;
+                        height: 38px;
+                        background-color: #2563EB;
+                        color: white;
+                        border: none;
+                        border-radius: 6px;
+                        font-family: -apple-system, BlinkMacSystemFont, 'Malgun Gothic', sans-serif;
+                        font-size: 13px;
+                        font-weight: 700;
+                        display: flex;
+                        justify-content: center;
+                        align-items: center;
+                        gap: 6px;
+                        cursor: pointer;
+                        box-shadow: 0 2px 6px rgba(37,99,235,0.25);
+                        transition: all 0.2s;
+                    }}
+                    .copy-btn:hover {{ background-color: #1D4ED8; }}
+                </style>
+                </head>
+                <body>
+                <button id="copyImgBtn" class="copy-btn" onclick="copySnippet()">
+                    <span>📋</span><span id="copyImgTxt">HTML 코드 복사</span>
+                </button>
+                <script>
+                function copySnippet() {{
+                    var text = decodeURIComponent(escape(window.atob('{b64_snip}')));
+                    if (navigator.clipboard) {{
+                        navigator.clipboard.writeText(text).then(function() {{
+                            var b = document.getElementById('copyImgBtn');
+                            var t = document.getElementById('copyImgTxt');
+                            b.style.backgroundColor = '#10B981';
+                            t.innerText = '✅ 복사 완료!';
+                            setTimeout(function() {{
+                                b.style.backgroundColor = '#2563EB';
+                                t.innerText = 'HTML 코드 복사';
+                            }}, 2500);
+                        }});
+                    }}
+                }}
+                </script>
+                </body>
+                </html>
+                """
+                components.html(copy_img_html_iframe, height=42)
+
+            with c_conv2:
+                st.download_button(
+                    label="💾 이미지 HTML (.html) 다운로드",
+                    data=standalone_bytes,
+                    file_name=html_filename,
+                    mime="text/html",
+                    key=f"{key_prefix}_dl_img_html_btn",
+                    use_container_width=True,
+                    help="Base64로 이미지가 내장된 독립 실행형 .html 파일을 다운로드합니다."
+                )
+
+            st.success("✅ 이미지가 HTML 코드로 변환 완료되었습니다! 아래 올인원 바에서 [📦 4종 일괄 다운로드]도 가능합니다.")
+
+        except Exception as e:
+            st.error(f"이미지 변환 중 오류: {e}")
+    else:
+        # 파일이 없을 때는 이전 세션 정리
+        if f"_bundle_image_html_bytes_{prop_type}" in st.session_state:
+            del st.session_state[f"_bundle_image_html_bytes_{prop_type}"]
+        if f"_bundle_image_html_code_{prop_type}" in st.session_state:
+            del st.session_state[f"_bundle_image_html_code_{prop_type}"]
+        st.info("💡 위 칸에 이미지 파일을 올리시면 블로그용 HTML 코드가 즉시 생성됩니다.")
+
+
 def render_copy_button(text_to_copy: str, button_label: str, btn_id: str = "") -> str:
     """텍스트/HTML을 클립보드로 복사하는 원클릭 복사 버튼 컴포넌트입니다."""
     if not btn_id:
@@ -4512,13 +4697,23 @@ def render_tab_apt_ad():
 
         st.markdown("<br/>", unsafe_allow_html=True)
 
-        # 2. 블로그 스마트에디터 표 서식 & 완성된 표(.html) 통합 파일 다운로드
-        st.markdown("### 📝 네이버 블로그 스마트에디터 표 서식")
-        st.caption("블로그 글쓰기 창에 바로 붙여넣는 세련된 다크골드 표입니다. [완성된 표 서식 복사] 또는 [완성된 표(.html) 통합 파일 다운로드]를 이용하세요.")
+        # 2. 블로그 스마트에디터 표 서식 & [신규] 이미지 ➔ HTML 변환기 (좌우 2칸 배치)
+        st.markdown("<br/>", unsafe_allow_html=True)
+        col_tbl_apt, col_img_apt = st.columns([1.1, 0.9])
+        with col_tbl_apt:
+            st.markdown("### 📝 네이버 블로그 스마트에디터 표 서식")
+            st.caption("블로그 글쓰기 창에 바로 붙여넣는 세련된 다크골드 표입니다. [완성된 표 서식 복사] 또는 [완성된 표(.html) 통합 파일 다운로드]를 이용하세요.")
+            blog_html = generate_blog_html_table(current_spec_data)
+            st.markdown(blog_html, unsafe_allow_html=True)
+            render_blog_html_action_bar(blog_html, f"블로그표_{clean_loc}_{clean_trade}.html", "apt_blog_html")
 
-        blog_html = generate_blog_html_table(current_spec_data)
-        st.markdown(blog_html, unsafe_allow_html=True)
-        render_blog_html_action_bar(blog_html, f"블로그표_{clean_loc}_{clean_trade}.html", "apt_blog_html")
+        with col_img_apt:
+            render_image_to_html_converter(
+                prop_type="apt",
+                key_prefix="apt_table_side",
+                item_no=st.session_state.get("item_no", "001"),
+                clean_trade=clean_trade
+            )
 
         # 번들용 HTML 캐시 저장
         apt_html_bytes = generate_standalone_blog_html_file(blog_html, title=f"블로그표_{clean_loc}_{clean_trade}")
@@ -4658,12 +4853,22 @@ def render_tab_house_ad():
 
         st.markdown("<br/>", unsafe_allow_html=True)
 
-        # 2. 블로그 스마트에디터 표 서식 & 완성된 표(.html) 통합 파일 다운로드
-        st.markdown("### 📝 네이버 블로그 스마트에디터 표 서식")
-        st.caption("블로그 글쓰기 창에 바로 붙여넣는 세련된 다크골드 표입니다. [완성된 표 서식 복사] 또는 [완성된 표(.html) 통합 파일 다운로드]를 이용하세요.")
+        # 2. 블로그 스마트에디터 표 서식 & [신규] 이미지 ➔ HTML 변환기 (좌우 2칸 배치)
+        st.markdown("<br/>", unsafe_allow_html=True)
+        col_tbl_house, col_img_house = st.columns([1.1, 0.9])
+        with col_tbl_house:
+            st.markdown("### 📝 네이버 블로그 스마트에디터 표 서식")
+            st.caption("블로그 글쓰기 창에 바로 붙여넣는 세련된 다크골드 표입니다. [완성된 표 서식 복사] 또는 [완성된 표(.html) 통합 파일 다운로드]를 이용하세요.")
+            st.markdown(house_html, unsafe_allow_html=True)
+            render_blog_html_action_bar(house_html, f"블로그표_주택_{st.session_state.house_ad_trade_type}.html", "house_blog_html")
 
-        st.markdown(house_html, unsafe_allow_html=True)
-        render_blog_html_action_bar(house_html, f"블로그표_주택_{st.session_state.house_ad_trade_type}.html", "house_blog_html")
+        with col_img_house:
+            render_image_to_html_converter(
+                prop_type="house",
+                key_prefix="house_table_side",
+                item_no=st.session_state.get("house_item_no", "H01"),
+                clean_trade=st.session_state.house_ad_trade_type
+            )
 
         # 번들용 HTML 캐시 저장
         house_html_bytes = generate_standalone_blog_html_file(house_html, title=f"블로그표_주택_{st.session_state.house_ad_trade_type}")
@@ -5269,13 +5474,23 @@ def render_tab_comm_ad():
 
         st.markdown("<br/>", unsafe_allow_html=True)
 
-        # 2. 블로그 스마트에디터 표 서식 & 완성된 표(.html) 통합 파일 다운로드
-        st.markdown("### 📝 네이버 블로그 스마트에디터 다크골드 표 서식")
-        st.caption("블로그 글쓰기 창에 바로 붙여넣는 세련된 다크골드 표입니다. [완성된 표 서식 복사] 또는 [완성된 표(.html) 통합 파일 다운로드]를 이용하세요.")
+        # 2. 블로그 스마트에디터 표 서식 & [신규] 이미지 ➔ HTML 변환기 (좌우 2칸 배치)
+        st.markdown("<br/>", unsafe_allow_html=True)
+        col_tbl_comm, col_img_comm = st.columns([1.1, 0.9])
+        with col_tbl_comm:
+            st.markdown("### 📝 네이버 블로그 스마트에디터 다크골드 표 서식")
+            st.caption("블로그 글쓰기 창에 바로 붙여넣는 세련된 다크골드 표입니다. [완성된 표 서식 복사] 또는 [완성된 표(.html) 통합 파일 다운로드]를 이용하세요.")
+            comm_blog_html = generate_commercial_blog_html_table(current_comm_spec_data)
+            st.markdown(comm_blog_html, unsafe_allow_html=True)
+            render_blog_html_action_bar(comm_blog_html, f"블로그표_상가_{clean_comm_loc}.html", "comm_blog_html")
 
-        comm_blog_html = generate_commercial_blog_html_table(current_comm_spec_data)
-        st.markdown(comm_blog_html, unsafe_allow_html=True)
-        render_blog_html_action_bar(comm_blog_html, f"블로그표_상가_{clean_comm_loc}.html", "comm_blog_html")
+        with col_img_comm:
+            render_image_to_html_converter(
+                prop_type="comm",
+                key_prefix="comm_table_side",
+                item_no=st.session_state.get("comm_item_no", "HD01"),
+                clean_trade=("매매" if is_comm_ad_sale else "임차")
+            )
 
         # 번들용 HTML 캐시 저장
         comm_html_bytes = generate_standalone_blog_html_file(comm_blog_html, title=f"블로그표_상가_{clean_comm_loc}")
@@ -5415,12 +5630,22 @@ def render_tab_factory_ad():
 
         st.markdown("<br/>", unsafe_allow_html=True)
 
-        # 2. 블로그 스마트에디터 표 서식 & 완성된 표(.html) 통합 파일 다운로드
-        st.markdown("### 📝 네이버 블로그 스마트에디터 표 서식")
-        st.caption("블로그 글쓰기 창에 바로 붙여넣는 세련된 다크골드 표입니다. [완성된 표 서식 복사] 또는 [완성된 표(.html) 통합 파일 다운로드]를 이용하세요.")
+        # 2. 블로그 스마트에디터 표 서식 & [신규] 이미지 ➔ HTML 변환기 (좌우 2칸 배치)
+        st.markdown("<br/>", unsafe_allow_html=True)
+        col_tbl_factory, col_img_factory = st.columns([1.1, 0.9])
+        with col_tbl_factory:
+            st.markdown("### 📝 네이버 블로그 스마트에디터 표 서식")
+            st.caption("블로그 글쓰기 창에 바로 붙여넣는 세련된 다크골드 표입니다. [완성된 표 서식 복사] 또는 [완성된 표(.html) 통합 파일 다운로드]를 이용하세요.")
+            st.markdown(factory_html, unsafe_allow_html=True)
+            render_blog_html_action_bar(factory_html, f"블로그표_공장_{st.session_state.factory_ad_trade_type}.html", "factory_blog_html")
 
-        st.markdown(factory_html, unsafe_allow_html=True)
-        render_blog_html_action_bar(factory_html, f"블로그표_공장_{st.session_state.factory_ad_trade_type}.html", "factory_blog_html")
+        with col_img_factory:
+            render_image_to_html_converter(
+                prop_type="factory",
+                key_prefix="factory_table_side",
+                item_no=st.session_state.get("factory_item_no", "F01"),
+                clean_trade=st.session_state.factory_ad_trade_type
+            )
 
         # 번들용 HTML 캐시 저장
         factory_html_bytes = generate_standalone_blog_html_file(factory_html, title=f"블로그표_공장_{st.session_state.factory_ad_trade_type}")

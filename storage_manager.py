@@ -867,9 +867,16 @@ def build_3in1_bundle_zip(prop_type: str, session_state: Any, item_no: str = Non
         except Exception:
             html_bytes = b"<!DOCTYPE html><html><body></body></html>"
 
-    # ZIP 압축 생성
+    # 4. 이미지 ➔ HTML 변환 파일 수집 (선택/신규 기능)
+    img_html_bytes = None
+    img_html_filename = None
+    if session_state.get(f"_bundle_image_html_bytes_{prop_type}"):
+        img_html_bytes, img_html_filename = session_state[f"_bundle_image_html_bytes_{prop_type}"]
+
+    # ZIP 압축 생성 (이미지 변환 파일 유무에 따라 3종 또는 4종 일괄 팩 생성)
     zip_buffer = io.BytesIO()
-    zip_filename = f"{clean_type}_{clean_no}_결과물3종_{today_str}.zip"
+    is_4in1 = bool(img_html_bytes)
+    zip_filename = f"{clean_type}_{clean_no}_결과물{'4종' if is_4in1 else '3종'}_{today_str}.zip"
     file_list = []
 
     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -885,6 +892,10 @@ def build_3in1_bundle_zip(prop_type: str, session_state: Any, item_no: str = Non
             fn_html = f"3_완성된표_{clean_type}_{clean_no}.html"
             zf.writestr(fn_html, html_bytes)
             file_list.append(fn_html)
+        if img_html_bytes:
+            fn_img_html = f"4_{img_html_filename or f'이미지변환_{clean_type}_{clean_no}.html'}"
+            zf.writestr(fn_img_html, img_html_bytes)
+            file_list.append(fn_img_html)
 
     return zip_buffer.getvalue(), zip_filename, file_list
 
@@ -911,18 +922,24 @@ def render_quick_save_bar(prop_type: str, key_prefix: str, custom_title: str = N
     elif prop_type == "factory":
         auto_no = str(st.session_state.get("factory_item_no") or st.session_state.get("poster_factory_item_no") or "F01")
 
+    # 이미지 변환 파일 존재 여부 확인 (3종 / 4종 판별)
+    has_img_html = bool(st.session_state.get(f"_bundle_image_html_bytes_{prop_type}"))
+    mode_label = "4종 세트" if has_img_html else "3종 세트"
+    mode_badge = "4종 원클릭 올인원" if has_img_html else "3종 원클릭 올인원"
+    mode_desc = "①썸네일 + ②창문부착용 포스터 + ③완성된 표(.html) + ④변환된 이미지(.html)" if has_img_html else "①썸네일 + ②창문부착용 포스터 + ③완성된 표(.html)"
+
     # 헤더 및 안내
-    title_text = custom_title or f"💾 [{type_label}] 3종 세트 올인원 액션 바 (보관 & 일괄 다운로드)"
+    title_text = custom_title or f"💾 [{type_label}] {mode_label} 올인원 액션 바 (보관 & 일괄 다운로드)"
     st.markdown(f"""
     <div style="background: linear-gradient(135deg, #FFF7ED 0%, #FFEDD5 100%); border: 1.5px solid #F97316; border-radius: 8px; padding: 12px 16px; margin: 18px 0 10px 0;">
         <div style="display:flex; justify-content:space-between; align-items:center;">
             <div>
                 <b style="font-size: 15px; color: #9A3412;">{title_text}</b><br/>
                 <span style="font-size: 13px; color: #7C2D12;">
-                    💡 현재 작업하신 <b>{type_label}</b>의 <b>①썸네일 + ②창문부착용 포스터 + ③완성된 표(.html)</b>가 한 번에 세트로 보관 및 일괄 다운로드됩니다!
+                    💡 현재 작업하신 <b>{type_label}</b>의 <b>{mode_desc}</b>가 한 번에 세트로 보관 및 일괄 다운로드됩니다!
                 </span>
             </div>
-            <span style="background:#EA580C; color:#fff; font-size:12px; font-weight:700; padding:3px 10px; border-radius:12px;">3종 원클릭 올인원</span>
+            <span style="background:#EA580C; color:#fff; font-size:12px; font-weight:700; padding:3px 10px; border-radius:12px;">{mode_badge}</span>
         </div>
     </div>
     """, unsafe_allow_html=True)
@@ -938,10 +955,10 @@ def render_quick_save_bar(prop_type: str, key_prefix: str, custom_title: str = N
     with c_qb3:
         st.markdown(f"<div style='font-size:12px; color:#6B7280; margin-top:2px;'>보관 파일명: <code style='color:#C2410C; font-weight:700;'>{preview_name}</code></div>", unsafe_allow_html=True)
 
-    # 2대 핵심 액션 버튼 (좌: 보관함 저장, 우: 결과물 3종 ZIP 일괄 다운로드)
+    # 2대 핵심 액션 버튼 (좌: 보관함 저장, 우: 결과물 3종/4종 ZIP 일괄 다운로드)
     c_act1, c_act2 = st.columns(2)
     with c_act1:
-        if st.button(f"💾 [{type_label}] 3종 세트 보관함에 저장하기", type="primary", use_container_width=True, key=f"{key_prefix}_btn_do_qsave"):
+        if st.button(f"💾 [{type_label}] {mode_label} 보관함에 저장하기", type="primary", use_container_width=True, key=f"{key_prefix}_btn_do_qsave"):
             t_d, p_d, a_d, a_no = collect_current_session_data(prop_type, st.session_state)
             f_no = cur_no.strip() if cur_no.strip() else a_no
             s_ok, s_msg, s_fn = save_listing_record(
@@ -955,15 +972,16 @@ def render_quick_save_bar(prop_type: str, key_prefix: str, custom_title: str = N
                 custom_date_str=today_str
             )
             if s_ok:
-                st.success(f"🎉 [{s_fn}] 3종 세트가 보관함에 안전하게 저장되었습니다! (상단 '📁 매물보관함'에서 언제든 1초 복원 가능)")
+                st.success(f"🎉 [{s_fn}] {mode_label}가 보관함에 안전하게 저장되었습니다! (상단 '📁 매물보관함'에서 언제든 1초 복원 가능)")
                 st.rerun()
             else:
                 st.error(f"⚠️ {s_msg}")
 
     with c_act2:
         bundle_zip_bytes, bundle_zip_name, bundle_files = build_3in1_bundle_zip(prop_type, st.session_state, cur_no)
+        dl_btn_label = f"📦 [{type_label}] 결과물 4종 일괄 다운로드 (ZIP)" if has_img_html else f"📦 [{type_label}] 결과물 3종 일괄 다운로드 (ZIP)"
         st.download_button(
-            label=f"📦 [{type_label}] 결과물 3종 일괄 다운로드 (ZIP)",
+            label=dl_btn_label,
             data=bundle_zip_bytes,
             file_name=bundle_zip_name,
             mime="application/zip",
@@ -971,4 +989,7 @@ def render_quick_save_bar(prop_type: str, key_prefix: str, custom_title: str = N
             key=f"{key_prefix}_btn_dl_bundle_zip"
         )
 
-    st.markdown("<div style='font-size:12px; color:#4B5563; margin-top:4px;'>📌 <b>일괄 다운로드 ZIP 포함 파일:</b> ① 썸네일 PNG + ② 창문부착용 A4 포스터 PNG + ③ 완성된 표(.html) 통합 파일</div>", unsafe_allow_html=True)
+    if has_img_html:
+        st.markdown("<div style='font-size:12px; color:#1E40AF; margin-top:4px;'>📌 <b>4종 일괄 다운로드 ZIP 포함 파일:</b> ① 썸네일 PNG + ② 창문부착용 A4 포스터 PNG + ③ 완성된 표(.html) + ④ 변환된 이미지(.html)</div>", unsafe_allow_html=True)
+    else:
+        st.markdown("<div style='font-size:12px; color:#4B5563; margin-top:4px;'>📌 <b>3종 일괄 다운로드 ZIP 포함 파일:</b> ① 썸네일 PNG + ② 창문부착용 A4 포스터 PNG + ③ 완성된 표(.html) <span style='color:#2563EB;'>(※ 중개대상물표 옆 칸에 이미지를 올리시면 4종 세트로 자동 포함되어 일괄 다운로드됩니다!)</span></div>", unsafe_allow_html=True)
