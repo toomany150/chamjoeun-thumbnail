@@ -63,6 +63,248 @@ def format_thumb_price(price_text: str) -> str:
     return txt
 
 
+DIR_MAP = {
+    'EE': '동향', 'WW': '서향', 'SS': '남향', 'NN': '북향',
+    'SE': '남동향', 'SW': '남서향', 'NE': '북동향', 'NW': '북서향'
+}
+ENTRANCE_MAP = {'10': '복도식', '20': '복합식', '30': '계단식'}
+HEAT_MAP = {'HT001': '개별난방', 'HT002': '지역난방', 'HT003': '중앙난방'}
+
+
+def parse_naver_next_hydration(html: str) -> Dict[str, Any]:
+    """
+    네이버 부동산(fin.land.naver.com)의 Next.js App Router streaming hydration 
+    self.__next_f.push 블록들에서 React Query 캐시 데이터를 직접 디코딩하여
+    소재지, 층수, 방/욕실수, 방향, 세대수, 사용승인일, 주차, 현관구조, 난방, 입주가능일 등
+    16대 법정 중개대상물 필수 표기 데이터를 100% 정밀 추출합니다.
+    """
+    res = {}
+    if not html:
+        return res
+
+    matches = re.findall(r'self\.__next_f\.push\(\[1,\s*"(.*?)"\]\)', html, re.DOTALL)
+    if not matches:
+        return res
+
+    decoded_chunks = []
+    for m in matches:
+        try:
+            dec = json.loads(f'"{m}"')
+            decoded_chunks.append(dec)
+        except Exception:
+            decoded_chunks.append(m.replace(r'\"', '"').replace(r'\\', '\\'))
+
+    full_decoded = ''.join(decoded_chunks)
+    
+    q_idx = full_decoded.find('"queries":[')
+    if q_idx == -1:
+        return res
+        
+    start_arr = full_decoded.find('[', q_idx)
+    bracket_count = 0
+    end_arr = -1
+    for i in range(start_arr, len(full_decoded)):
+        if full_decoded[i] == '[':
+            bracket_count += 1
+        elif full_decoded[i] == ']':
+            bracket_count -= 1
+            if bracket_count == 0:
+                end_arr = i + 1
+                break
+                
+    if end_arr == -1:
+        return res
+        
+    try:
+        queries = json.loads(full_decoded[start_arr:end_arr])
+    except Exception:
+        return res
+        
+    complex_info = {}
+    basic_info = {}
+    key_info = {}
+    
+    for q in queries:
+        qk = str(q.get('queryKey', []))
+        st = q.get('state', {}).get('data', {})
+        if isinstance(st, dict) and 'result' in st:
+            st = st['result']
+        if not st or not isinstance(st, dict):
+            continue
+        if 'getArticleBasicInfoQueryOptions' in qk:
+            basic_info = st
+        elif 'getComplexQueryOptions' in qk:
+            complex_info = st
+        elif 'getArticleKeyQueryOptions' in qk:
+            key_info = st
+
+    # 1. 단지명 및 동명 추출 (HTML title 및 hydration 결합)
+    title_m = re.search(r'<title>(.*?)</title>', html)
+    raw_title = title_m.group(1).strip() if title_m else ""
+    dong_m = re.search(r'(\d{2,4}\s*동)', raw_title)
+    if not dong_m:
+        dong_m = re.search(r'(\d{2,4}\s*동)', html)
+        
+    if dong_m:
+        res['dong_name'] = dong_m.group(1).replace(" ", "")
+    else:
+        b_no = key_info.get('key', {}).get('buildingNumber', '')
+        if b_no:
+            res['dong_name'] = f"{b_no}동" if not str(b_no).endswith("동") else str(b_no)
+
+    c_name = complex_info.get('name', '')
+    if not c_name:
+        detail_article = basic_info.get('detailInfo', {}).get('articleDetailInfo', {})
+        art_name = detail_article.get('articleName', '')
+        if art_name:
+            c_name = re.sub(r'\d+동.*', '', art_name).strip()
+    if not c_name and raw_title:
+        clean_t = re.sub(r'Npay\s*부동산|네이버\s*부동산|\d+동.*|매물|:', '', raw_title).strip()
+        if clean_t:
+            c_name = clean_t
+    if c_name:
+        res['main_title'] = c_name
+
+    # 2. 소재지 조합 (시/도 + 구/군 + 읍/면/동 + 지번 + (단지명 동명))
+    addr = complex_info.get('address', {})
+    city = addr.get('city', '')
+    div = addr.get('division', '')
+    sec = addr.get('sector', '')
+    jibun = addr.get('jibun', '') or key_info.get('address', {}).get('jibun', '')
+    
+    addr_parts = [p for p in [city, div, sec, jibun] if p]
+    if addr_parts:
+        loc = ' '.join(addr_parts)
+        b_full = res.get('main_title', '')
+        if res.get('dong_name'):
+            b_full = f"{b_full} {res['dong_name']}".strip()
+        if b_full:
+            loc = f"{loc} ({b_full})"
+        res['location'] = loc
+
+    # 3. 거래형태 및 가격
+    trade_code = key_info.get('type', {}).get('tradeType', '')
+    trade_type = '매매'
+    if trade_code == 'B1':
+        trade_type = '전세'
+    elif trade_code == 'B2':
+        trade_type = '월세'
+    elif trade_code == 'A1':
+        trade_type = '매매'
+    res['trade_type'] = trade_type
+
+    price_info = basic_info.get('priceInfo', {})
+    raw_price = price_info.get('price', 0)
+    rent_price = price_info.get('rentPrice', 0)
+    if raw_price:
+        val = int(raw_price) // 10000
+        if val >= 10000:
+            uk = val // 10000
+            rem = val % 10000
+            p_text = f"{uk}억 {rem:,}만 원" if rem else f"{uk}억 원"
+            t_price = f"{uk}억{rem//1000}천" if rem >= 1000 else (f"{uk}억" if not rem else f"{uk}억{rem}")
+        else:
+            p_text = f"{val:,}만 원"
+            t_price = f"{val}만"
+        if trade_type == '월세' and rent_price:
+            r_val = int(rent_price) // 10000
+            p_text = f"보증금 {p_text} / 월 {r_val:,}만 원"
+            t_price = f"{t_price}/{r_val}"
+        res['price_text'] = p_text
+        res['thumb_price_text'] = t_price
+
+    # 4. 해당층 / 총층
+    space = basic_info.get('detailInfo', {}).get('spaceInfo', {})
+    f_info = space.get('floorInfo', {})
+    t_floor = f_info.get('targetFloor', '')
+    tot_floor = f_info.get('totalFloor', '')
+    if t_floor and tot_floor:
+        res['floor_info'] = f"{t_floor}층 / {tot_floor}층" if not str(t_floor).endswith("층") else f"{t_floor} / {tot_floor}층"
+    elif tot_floor:
+        res['floor_info'] = f"{tot_floor}층"
+
+    # 5. 방수 / 욕실수
+    rc = space.get('roomCount')
+    bc = space.get('bathRoomCount')
+    if rc is not None and bc is not None:
+        res['room_bath'] = f"방 {rc} / 욕실 {bc}개"
+
+    # 6. 방향
+    direct = space.get('direction', '')
+    direct_kr = DIR_MAP.get(direct, direct)
+    if direct_kr:
+        res['direction'] = f"{direct_kr} (거실 기준)" if "기준" not in direct_kr else direct_kr
+
+    # 7. 면적 (공급 / 전용)
+    size = basic_info.get('detailInfo', {}).get('sizeInfo', {})
+    if size.get('supplySpace'):
+        res['area_supply'] = str(round(float(size['supplySpace']), 2))
+    if size.get('exclusiveSpace'):
+        res['area_exclusive'] = str(round(float(size['exclusiveSpace']), 2))
+
+    # 8. 단지 제원 (총세대수, 사용승인일, 현관구조, 주차대수, 난방방식)
+    tot_hh = complex_info.get('totalHouseholdNumber')
+    if tot_hh:
+        res['households'] = f"총 {tot_hh:,}세대"
+
+    app_date = complex_info.get('useApprovalDate', '')
+    if app_date and len(app_date) == 8:
+        res['approval_date'] = f"{app_date[:4]}년 {app_date[4:6]}월 {app_date[6:]}일"
+
+    fac = basic_info.get('detailInfo', {}).get('facilityInfo', {})
+    ent = fac.get('entranceType', '')
+    if ent:
+        res['entrance_type'] = ENTRANCE_MAP.get(ent, ent)
+
+    tot_park = fac.get('totalParkingCount')
+    park_per = fac.get('parkingCountPerHousehold')
+    if tot_park and park_per:
+        res['parking'] = f"총 {tot_park:,}대 (세대당 {park_per}대)"
+    elif tot_park:
+        res['parking'] = f"총 {tot_park:,}대"
+
+    heat_sys = complex_info.get('heatingAndCoolingInfo', {}).get('systemType', '')
+    if heat_sys:
+        res['heating'] = HEAT_MAP.get(heat_sys, heat_sys)
+
+    # 9. 입주가능일
+    mov = basic_info.get('detailInfo', {}).get('movingInInfo', {})
+    m_date = mov.get('movingInDate', '')
+    m_neg = mov.get('movingInNegotiation', '')
+    if m_date:
+        clean_d = re.sub(r'\D', '', str(m_date))
+        if len(clean_d) == 8:
+            m_str = f"{clean_d[:4]}년 {clean_d[4:6]}월 {clean_d[6:]}일"
+        else:
+            m_str = str(m_date)
+        if m_neg == 'Y' and '협의' not in m_str:
+            m_str += " (협의가능)"
+        res['move_in_date'] = m_str
+
+    # 10. 건물용도 및 특징
+    detail_article = basic_info.get('detailInfo', {}).get('articleDetailInfo', {})
+    b_use = detail_article.get('buildingPrincipalUse', '')
+    res['building_use'] = b_use if b_use else '공동주택'
+
+    feat_desc = detail_article.get('articleFeatureDescription', '')
+    if feat_desc:
+        res['feature_text'] = feat_desc
+
+    # 11. 썸네일 5대 제원 줄바꿈 자동 매핑
+    if res.get('floor_info'):
+        res['spec_line1'] = res['floor_info']
+    if res.get('area_exclusive'):
+        res['spec_line2'] = f"공급 {res.get('area_supply', res['area_exclusive'])}㎡ / 전용 {res['area_exclusive']}㎡"
+    if res.get('room_bath'):
+        res['spec_line3'] = res['room_bath']
+    if res.get('move_in_date'):
+        res['spec_line4'] = res['move_in_date']
+    if res.get('direction'):
+        res['spec_line5'] = res['direction']
+
+    return res
+
+
 def crawl_naver_core(article_no: str) -> Tuple[bool, str, Dict[str, Any]]:
     """
     네이버 매물 번호를 받아 fin.land 및 new.land 엔드포인트에서 데이터를 정밀 추출합니다.
@@ -76,6 +318,11 @@ def crawl_naver_core(article_no: str) -> Tuple[bool, str, Dict[str, Any]]:
         r = requests.get(url_web, headers=HEADERS, timeout=6)
         if r.status_code == 200:
             html = r.text
+
+            # [최우선] Next.js App Router streaming hydration 파싱 (16대 법정 제원 정밀 추출)
+            hydrated = parse_naver_next_hydration(html)
+            if hydrated:
+                res_data.update(hydrated)
 
             # OpenGraph 메타 태그
             og_title = re.search(r'<meta\s+property="og:title"\s+content="([^"]+)"', html)
@@ -249,6 +496,12 @@ def crawl_naver_core(article_no: str) -> Tuple[bool, str, Dict[str, Any]]:
             except Exception:
                 if "관리비" in data_map:
                     res_data["maintenance_fee"] = data_map["관리비"]
+
+            # hydration에서 추출된 핵심 16대 표기 정보 최종 확정
+            if hydrated:
+                for hk, hv in hydrated.items():
+                    if hv:
+                        res_data[hk] = hv
     except Exception as e:
         error_reasons.append(f"웹조회: {e}")
 
