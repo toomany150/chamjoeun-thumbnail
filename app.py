@@ -833,13 +833,13 @@ def render_image_to_html_converter(prop_type: str, key_prefix: str, item_no: str
             # 독립 실행형 전체 HTML 파일 바이트 (상단 '이 표(이미지) 전체 복사하기' 파란 버튼 포함)
             standalone_bytes = build_standalone_image_html_bytes(
                 data_uri=data_uri,
-                title=f"{type_label} 매물 이미지 - No.{clean_no}",
+                title="브리핑",
                 align_val="center",
                 max_w_val="100%",
                 radius_val="8px",
-                alt_text=f"{type_label} No.{clean_no} 매물 이미지"
+                alt_text=f"{type_label} No.{clean_no} 브리핑"
             )
-            html_filename = f"이미지변환_{type_label}_{clean_no}.html"
+            html_filename = "브리핑.html"
 
             # 4종 일괄 다운로드 번들 캐시에 등록
             st.session_state[f"_bundle_image_html_bytes_{prop_type}"] = (standalone_bytes, html_filename)
@@ -6099,10 +6099,10 @@ def render_tab_image_to_html():
     </div>
     """, unsafe_allow_html=True)
 
-    c_opt1, c_opt2 = st.columns([1, 1])
+    c_opt1, c_opt2, c_opt3 = st.columns([1.1, 1, 1])
     with c_opt1:
         selected_prop_type = st.selectbox(
-            "연동할 매물 종류 선택 (선택 시 4종 일괄 다운로드에 자동 연동)",
+            "연동할 매물 종류 선택 (4종 일괄 다운로드 연동)",
             options=["apt", "comm", "house", "factory"],
             format_func=lambda x: {"apt": "🏢 아파트", "comm": "🏬 상가", "house": "🏡 주택", "factory": "🏭 공장"}.get(x, x),
             key="img_conv_main_prop_type"
@@ -6110,6 +6110,8 @@ def render_tab_image_to_html():
     with c_opt2:
         default_no = str(st.session_state.get("item_no") or st.session_state.get(f"{selected_prop_type}_item_no") or "2664012103")
         target_item_no = st.text_input("매물번호 (선택)", value=default_no, key="img_conv_main_item_no", placeholder="매물번호")
+    with c_opt3:
+        target_save_name = st.text_input("저장 파일명 (기본: 브리핑)", value="브리핑", key="img_conv_main_save_name", placeholder="브리핑")
 
     st.markdown("<br/>", unsafe_allow_html=True)
 
@@ -6158,15 +6160,18 @@ def render_tab_image_to_html():
 
             # 독립 실행형 완성본 .html 파일 (상단 '이 표(이미지) 전체 복사하기' 파란 버튼 포함)
             prop_kr = {"apt": "아파트", "comm": "상가", "house": "주택", "factory": "공장"}.get(selected_prop_type, "매물")
+            safe_save_base = re.sub(r'[\\/*?:"<>|\'\"]', '', str(target_save_name or "브리핑")).strip() or "브리핑"
+            if safe_save_base.lower().endswith(".html"):
+                safe_save_base = safe_save_base[:-5]
             standalone_bytes = build_standalone_image_html_bytes(
                 data_uri=data_uri,
-                title=f"[{prop_kr} No.{target_item_no}] 매물 이미지",
+                title=safe_save_base,
                 align_val=align_val,
                 max_w_val=max_w_val,
                 radius_val=radius_val,
-                alt_text=f"매물 이미지 No.{target_item_no}"
+                alt_text=safe_save_base
             )
-            clean_fn = f"이미지변환_{prop_kr}_{target_item_no}.html"
+            clean_fn = f"{safe_save_base}.html"
 
             # 4종 일괄 다운로드 캐시 자동 동기화
             st.session_state[f"_bundle_image_html_bytes_{selected_prop_type}"] = (standalone_bytes, clean_fn)

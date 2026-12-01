@@ -893,7 +893,7 @@ def build_3in1_bundle_zip(prop_type: str, session_state: Any, item_no: str = Non
             zf.writestr(fn_html, html_bytes)
             file_list.append(fn_html)
         if img_html_bytes:
-            fn_img_html = f"4_{img_html_filename or f'이미지변환_{clean_type}_{clean_no}.html'}"
+            fn_img_html = f"4_{img_html_filename or '브리핑.html'}"
             zf.writestr(fn_img_html, img_html_bytes)
             file_list.append(fn_img_html)
 
