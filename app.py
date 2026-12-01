@@ -270,7 +270,7 @@ def render_blog_html_action_bar(table_html: str, filename_base: str, key_prefix:
     """
     clean_name = re.sub(r'[\\/*?:"<>|\'\"]', '', filename_base).strip()
     if not clean_name:
-        clean_name = "블로그표서식.html"
+        clean_name = "중개대상물정보.html"
     if not clean_name.lower().endswith(".html"):
         clean_name += ".html"
 
@@ -5117,7 +5117,7 @@ def render_tab_apt_ad():
             st.caption("블로그 글쓰기 창에 바로 붙여넣는 세련된 다크골드 표입니다. [완성된 표 서식 복사] 또는 [완성된 표(.html) 통합 파일 다운로드]를 이용하세요.")
             blog_html = generate_blog_html_table(current_spec_data)
             st.markdown(blog_html, unsafe_allow_html=True)
-            render_blog_html_action_bar(blog_html, f"블로그표_{clean_loc}_{clean_trade}.html", "apt_blog_html")
+            render_blog_html_action_bar(blog_html, "중개대상물정보.html", "apt_blog_html")
 
         with col_img_apt:
             render_image_to_html_converter(
@@ -5128,8 +5128,8 @@ def render_tab_apt_ad():
             )
 
         # 번들용 HTML 캐시 저장
-        apt_html_bytes = generate_standalone_blog_html_file(blog_html, title=f"블로그표_{clean_loc}_{clean_trade}")
-        st.session_state["_bundle_html_bytes_apt"] = (apt_html_bytes, f"3_블로그표_{clean_loc}_{clean_trade}.html")
+        apt_html_bytes = generate_standalone_blog_html_file(blog_html, title="중개대상물정보")
+        st.session_state["_bundle_html_bytes_apt"] = (apt_html_bytes, "중개대상물정보.html")
         st.session_state["_bundle_card_bytes_apt"] = (card_bytes, card_filename)
 
         render_quick_save_bar(prop_type="apt", key_prefix="apt_ad_bottom")
@@ -5272,7 +5272,7 @@ def render_tab_house_ad():
             st.markdown("### 📝 네이버 블로그 스마트에디터 표 서식")
             st.caption("블로그 글쓰기 창에 바로 붙여넣는 세련된 다크골드 표입니다. [완성된 표 서식 복사] 또는 [완성된 표(.html) 통합 파일 다운로드]를 이용하세요.")
             st.markdown(house_html, unsafe_allow_html=True)
-            render_blog_html_action_bar(house_html, f"블로그표_주택_{st.session_state.house_ad_trade_type}.html", "house_blog_html")
+            render_blog_html_action_bar(house_html, "중개대상물정보.html", "house_blog_html")
 
         with col_img_house:
             render_image_to_html_converter(
@@ -5283,8 +5283,8 @@ def render_tab_house_ad():
             )
 
         # 번들용 HTML 캐시 저장
-        house_html_bytes = generate_standalone_blog_html_file(house_html, title=f"블로그표_주택_{st.session_state.house_ad_trade_type}")
-        st.session_state["_bundle_html_bytes_house"] = (house_html_bytes, f"3_블로그표_주택_{st.session_state.house_ad_trade_type}.html")
+        house_html_bytes = generate_standalone_blog_html_file(house_html, title="중개대상물정보")
+        st.session_state["_bundle_html_bytes_house"] = (house_html_bytes, "중개대상물정보.html")
         st.session_state["_bundle_card_bytes_house"] = (h_card_bytes, h_card_name)
 
         render_quick_save_bar(prop_type="house", key_prefix="house_ad_bottom")
@@ -5894,7 +5894,7 @@ def render_tab_comm_ad():
             st.caption("블로그 글쓰기 창에 바로 붙여넣는 세련된 다크골드 표입니다. [완성된 표 서식 복사] 또는 [완성된 표(.html) 통합 파일 다운로드]를 이용하세요.")
             comm_blog_html = generate_commercial_blog_html_table(current_comm_spec_data)
             st.markdown(comm_blog_html, unsafe_allow_html=True)
-            render_blog_html_action_bar(comm_blog_html, f"블로그표_상가_{clean_comm_loc}.html", "comm_blog_html")
+            render_blog_html_action_bar(comm_blog_html, "중개대상물정보.html", "comm_blog_html")
 
         with col_img_comm:
             render_image_to_html_converter(
@@ -5905,8 +5905,8 @@ def render_tab_comm_ad():
             )
 
         # 번들용 HTML 캐시 저장
-        comm_html_bytes = generate_standalone_blog_html_file(comm_blog_html, title=f"블로그표_상가_{clean_comm_loc}")
-        st.session_state["_bundle_html_bytes_comm"] = (comm_html_bytes, f"3_블로그표_상가_{clean_comm_loc}.html")
+        comm_html_bytes = generate_standalone_blog_html_file(comm_blog_html, title="중개대상물정보")
+        st.session_state["_bundle_html_bytes_comm"] = (comm_html_bytes, "중개대상물정보.html")
         st.session_state["_bundle_card_bytes_comm"] = (comm_card_bytes, comm_card_filename)
 
         render_quick_save_bar(prop_type="comm", key_prefix="comm_ad_bottom")
@@ -6049,7 +6049,7 @@ def render_tab_factory_ad():
             st.markdown("### 📝 네이버 블로그 스마트에디터 표 서식")
             st.caption("블로그 글쓰기 창에 바로 붙여넣는 세련된 다크골드 표입니다. [완성된 표 서식 복사] 또는 [완성된 표(.html) 통합 파일 다운로드]를 이용하세요.")
             st.markdown(factory_html, unsafe_allow_html=True)
-            render_blog_html_action_bar(factory_html, f"블로그표_공장_{st.session_state.factory_ad_trade_type}.html", "factory_blog_html")
+            render_blog_html_action_bar(factory_html, "중개대상물정보.html", "factory_blog_html")
 
         with col_img_factory:
             render_image_to_html_converter(
@@ -6060,8 +6060,8 @@ def render_tab_factory_ad():
             )
 
         # 번들용 HTML 캐시 저장
-        factory_html_bytes = generate_standalone_blog_html_file(factory_html, title=f"블로그표_공장_{st.session_state.factory_ad_trade_type}")
-        st.session_state["_bundle_html_bytes_factory"] = (factory_html_bytes, f"3_블로그표_공장_{st.session_state.factory_ad_trade_type}.html")
+        factory_html_bytes = generate_standalone_blog_html_file(factory_html, title="중개대상물정보")
+        st.session_state["_bundle_html_bytes_factory"] = (factory_html_bytes, "중개대상물정보.html")
         st.session_state["_bundle_card_bytes_factory"] = (f_card_bytes, f_card_name)
 
         render_quick_save_bar(prop_type="factory", key_prefix="factory_ad_bottom")

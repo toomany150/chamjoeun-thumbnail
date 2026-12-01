@@ -118,7 +118,7 @@ class TestStorageManager(unittest.TestCase):
         self.assertEqual(len(namelist), 3)
         self.assertTrue(any("1_썸네일" in n for n in namelist))
         self.assertTrue(any("2_창문부착용A4" in n for n in namelist))
-        self.assertTrue(any("3_완성된표" in n for n in namelist))
+        self.assertTrue(any("3_중개대상물정보" in n for n in namelist))
 
 if __name__ == "__main__":
     unittest.main()
