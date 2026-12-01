@@ -4681,14 +4681,14 @@ def render_tab_apt_ad():
             st.markdown("<b>12. 총주차대수</b>", unsafe_allow_html=True)
             st.text_input("총주차대수", key="ad_parking")
 
-        # 13. 해당면적 세대수 & 14. 건축물 용도
+        # 13. 해당면적 세대수 & 14. 종류
         c_hs1, c_hs2 = st.columns(2)
         with c_hs1:
             st.markdown("<b>13. 해당면적 세대수</b>", unsafe_allow_html=True)
             st.text_input("해당면적 세대수", key="ad_households")
         with c_hs2:
-            st.markdown("<b>14. 건축물 용도</b>", unsafe_allow_html=True)
-            st.text_input("건축물 용도", key="ad_building_use")
+            st.markdown("<b>14. 종류</b>", unsafe_allow_html=True)
+            st.text_input("종류", key="ad_building_use")
 
         # 15. 사용승인일
         st.markdown("""
@@ -4886,7 +4886,7 @@ def render_tab_house_ad():
         st.text_input("9. 주차 대수", key="house_ad_parking")
         st.text_input("10. 난방 방식 / 연료", key="house_ad_heating")
         st.text_input("11. 입주 가능일", key="house_ad_move_in_date")
-        st.text_input("12. 건축물 용도", key="house_ad_building_use")
+        st.text_input("12. 종류", key="house_ad_building_use")
         st.text_input("13. 주구조", key="house_ad_structure")
         st.text_input("14. 사용승인일", key="house_ad_approval_date")
         st.text_input("15. 주요 특징", key="house_ad_feature")
@@ -5435,14 +5435,14 @@ def render_tab_comm_ad():
         with cus2:
             st.text_input("추천 업종", key="comm_ad_recommended_use", placeholder="예: 카페, 음식점, 베이커리 등")
 
-        # 13. 건축물 법정 용도
+        # 13. 종류 (건축물 법정 용도)
         st.markdown("""
         <div style="display:flex; justify-content:space-between; align-items:center; margin-top: 10px;">
-            <b>13. 건축물 용도 (법정 주용도)</b>
+            <b>13. 종류 (법정 주용도)</b>
             <span class="spec-badge badge-red">법정 필수 (종류)</span>
         </div>
         """, unsafe_allow_html=True)
-        st.text_input("건축물 용도", key="comm_ad_building_use", placeholder="예: 제1종 근린생활시설")
+        st.text_input("종류", key="comm_ad_building_use", placeholder="예: 제1종 근린생활시설")
 
         # 14. 용도지역 & 용도지구 (신소장님 필수 항목)
         st.markdown("""
@@ -5646,7 +5646,7 @@ def render_tab_factory_ad():
         with c_fa2:
             st.text_input("2-2. 연면적 (㎡)", key="factory_ad_area_gross")
         st.text_input("3. 용도지역 / 지목", key="factory_ad_zoning")
-        st.text_input("4. 건축물 용도", key="factory_ad_building_use")
+        st.text_input("4. 종류", key="factory_ad_building_use")
         c_fh1, c_fh2 = st.columns(2)
         with c_fh1:
             st.text_input("5. 층고 / 처마고", key="factory_ad_height")
