@@ -442,13 +442,349 @@ def render_blog_html_action_bar(table_html: str, filename_base: str, key_prefix:
     """, unsafe_allow_html=True)
 
 
+def build_standalone_image_html_bytes(
+    data_uri: str,
+    title: str = "매물 이미지",
+    align_val: str = "center",
+    max_w_val: str = "100%",
+    radius_val: str = "8px",
+    alt_text: str = "매물 이미지"
+) -> bytes:
+    """
+    [이미지 ➔ HTML 변환기 전용] 중개대상물표(.html)와 동일한 상단 파란색
+    '📋 이 표(이미지) 전체 복사하기 (클릭 후 블로그에 Ctrl+V)' 버튼이 내장된
+    독립 실행형 완성 .html 파일 바이트를 생성합니다.
+    """
+    inner_img_html = (
+        f'<div style="text-align: {align_val}; margin: 0; padding: 0;">'
+        f'<img id="blogTargetImg" src="{data_uri}" alt="{alt_text}" '
+        f'style="max-width: {max_w_val}; width: auto; height: auto; border-radius: {radius_val}; '
+        f'box-shadow: 0 4px 16px rgba(0,0,0,0.12); display: inline-block;" />'
+        f'</div>'
+    )
+    standalone_html = f"""<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{title}</title>
+<style>
+  body {{
+    font-family: -apple-system, BlinkMacSystemFont, 'Malgun Gothic', '맑은 고딕', sans-serif;
+    background-color: #F1F5F9;
+    margin: 0;
+    padding: 30px 20px;
+  }}
+  .guide-box {{
+    max-width: 780px;
+    margin: 0 auto 20px auto;
+    background: #FFFFFF;
+    border: 2px solid #2563EB;
+    border-radius: 12px;
+    padding: 18px 22px;
+    box-shadow: 0 4px 12px rgba(37,99,235,0.12);
+    text-align: center;
+  }}
+  .copy-btn {{
+    display: inline-block;
+    width: 100%;
+    padding: 15px 24px;
+    background-color: #2563EB;
+    color: #FFFFFF;
+    font-size: 17px;
+    font-weight: 800;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    box-shadow: 0 4px 10px rgba(37,99,235,0.3);
+    transition: all 0.2s;
+  }}
+  .copy-btn:hover {{
+    background-color: #1D4ED8;
+  }}
+  .table-wrap {{
+    max-width: 780px;
+    margin: 0 auto;
+    background: #FFFFFF;
+    padding: 14px;
+    border-radius: 10px;
+    box-shadow: 0 4px 16px rgba(15,23,42,0.06);
+    text-align: {align_val};
+  }}
+  .table-wrap img {{
+    max-width: 100%;
+    height: auto;
+  }}
+</style>
+</head>
+<body>
+<div class="guide-box">
+  <div style="font-size: 15px; font-weight: 700; color: #1E293B; margin-bottom: 10px;">
+    💡 아래 파란색 버튼을 누르신 뒤, <b>네이버 블로그 글쓰기 창에서 붙여넣기(Ctrl+V)</b> 하시면 표(이미지) 디자인 그대로 들어갑니다!
+  </div>
+  <button id="copyTableBtn" class="copy-btn" onclick="copyRenderedTable()">
+    📋 이 표(이미지) 전체 복사하기 (클릭 후 블로그에 Ctrl+V)
+  </button>
+</div>
+<div id="blogTableTarget" class="table-wrap">
+{inner_img_html}
+</div>
+<script>
+var cachedPngBlob = null;
+function dataUriToBlob(uri) {{
+  var parts = uri.split(',');
+  var mime = (parts[0].match(/:(.*?);/) || [null, 'image/png'])[1];
+  var bin = atob(parts[1]);
+  var arr = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return new Blob([arr], {{ type: mime }});
+}}
+function preparePngBlob() {{
+  var img = document.getElementById('blogTargetImg');
+  if (!img) return;
+  try {{
+    if (img.src.indexOf('data:image/png') === 0) {{
+      cachedPngBlob = dataUriToBlob(img.src);
+      return;
+    }}
+    if (img.complete && img.naturalWidth > 0) {{
+      var c = document.createElement('canvas');
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      c.getContext('2d').drawImage(img, 0, 0);
+      c.toBlob(function(b) {{ if (b) cachedPngBlob = b; }}, 'image/png');
+    }}
+  }} catch (e) {{}}
+}}
+window.addEventListener('load', preparePngBlob);
+setTimeout(preparePngBlob, 200);
+
+function showSuccess() {{
+  var btn = document.getElementById('copyTableBtn');
+  btn.innerText = '✅ 복사 완료! 이제 네이버 블로그 글쓰기 창에서 Ctrl+V를 누르세요!';
+  btn.style.backgroundColor = '#10B981';
+  setTimeout(function() {{
+    btn.innerText = '📋 이 표(이미지) 전체 복사하기 (클릭 후 블로그에 Ctrl+V)';
+    btn.style.backgroundColor = '#2563EB';
+  }}, 3500);
+}}
+
+function fallbackExecCopy() {{
+  var target = document.getElementById('blogTableTarget');
+  try {{
+    var range = document.createRange();
+    range.selectNodeContents(target);
+    var sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    var ok = document.execCommand('copy');
+    sel.removeAllRanges();
+    if (ok) {{
+      showSuccess();
+      return true;
+    }}
+  }} catch (e) {{}}
+  return false;
+}}
+
+function copyRenderedTable() {{
+  var target = document.getElementById('blogTableTarget');
+  if (navigator.clipboard && window.ClipboardItem && cachedPngBlob) {{
+    try {{
+      var htmlBlob = new Blob([target.innerHTML], {{ type: 'text/html' }});
+      navigator.clipboard.write([new ClipboardItem({{ 'image/png': cachedPngBlob, 'text/html': htmlBlob }})]).then(function() {{
+        showSuccess();
+      }}).catch(function() {{
+        navigator.clipboard.write([new ClipboardItem({{ 'image/png': cachedPngBlob }})]).then(function() {{
+          showSuccess();
+        }}).catch(function() {{
+          if (!fallbackExecCopy()) alert('아래 이미지를 마우스 우클릭 → [이미지 복사] 해주세요.');
+        }});
+      }});
+      return;
+    }} catch (e) {{}}
+  }}
+  if (!fallbackExecCopy()) {{
+    alert('아래 이미지를 마우스 우클릭 → [이미지 복사] 또는 드래그 복사(Ctrl+C)해주세요.');
+  }}
+}}
+</script>
+</body>
+</html>"""
+    return standalone_html.encode("utf-8")
+
+
+def render_image_copy_guide_box(
+    data_uri: str,
+    align_val: str = "center",
+    max_w_val: str = "100%",
+    radius_val: str = "8px",
+    alt_text: str = "매물 이미지",
+    compact: bool = False
+):
+    """
+    Streamlit 화면 안에 [이 표(이미지) 전체 복사하기] 파란색 안내 박스를 직접 렌더링합니다.
+    """
+    pad_box = "12px 16px" if compact else "16px 20px"
+    font_guide = "13px" if compact else "14.5px"
+    font_btn = "14px" if compact else "16px"
+    pad_btn = "11px 16px" if compact else "14px 22px"
+    iframe_h = 118 if compact else 142
+
+    inner_img_html = (
+        f'<div style="text-align: {align_val}; margin: 0; padding: 0;">'
+        f'<img id="blogTargetImg" src="{data_uri}" alt="{alt_text}" '
+        f'style="max-width: {max_w_val}; width: auto; height: auto; border-radius: {radius_val}; display: inline-block;" />'
+        f'</div>'
+    )
+    box_html = f"""<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<style>
+  body {{
+    font-family: -apple-system, BlinkMacSystemFont, 'Malgun Gothic', '맑은 고딕', sans-serif;
+    margin: 0;
+    padding: 4px;
+    background: transparent;
+    overflow: hidden;
+  }}
+  .guide-box {{
+    background: #FFFFFF;
+    border: 2px solid #2563EB;
+    border-radius: 12px;
+    padding: {pad_box};
+    box-shadow: 0 3px 10px rgba(37,99,235,0.12);
+    text-align: center;
+  }}
+  .copy-btn {{
+    display: inline-block;
+    width: 100%;
+    padding: {pad_btn};
+    background-color: #2563EB;
+    color: #FFFFFF;
+    font-size: {font_btn};
+    font-weight: 800;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    box-shadow: 0 4px 10px rgba(37,99,235,0.28);
+    transition: all 0.2s;
+  }}
+  .copy-btn:hover {{ background-color: #1D4ED8; }}
+  .offscreen-target {{
+    position: fixed;
+    left: -99999px;
+    top: 0;
+    opacity: 0.01;
+    pointer-events: none;
+  }}
+</style>
+</head>
+<body>
+<div class="guide-box">
+  <div style="font-size: {font_guide}; font-weight: 700; color: #1E293B; margin-bottom: 10px; line-height: 1.4;">
+    💡 아래 파란색 버튼을 누르신 뒤, <b>네이버 블로그 글쓰기 창에서 붙여넣기(Ctrl+V)</b> 하시면 표(이미지) 디자인 그대로 들어갑니다!
+  </div>
+  <button id="copyTableBtn" class="copy-btn" onclick="copyRenderedTable()">
+    📋 이 표(이미지) 전체 복사하기 (클릭 후 블로그에 Ctrl+V)
+  </button>
+</div>
+<div id="blogTableTarget" class="offscreen-target">
+{inner_img_html}
+</div>
+<script>
+var cachedPngBlob = null;
+function dataUriToBlob(uri) {{
+  var parts = uri.split(',');
+  var mime = (parts[0].match(/:(.*?);/) || [null, 'image/png'])[1];
+  var bin = atob(parts[1]);
+  var arr = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return new Blob([arr], {{ type: mime }});
+}}
+function preparePngBlob() {{
+  var img = document.getElementById('blogTargetImg');
+  if (!img) return;
+  try {{
+    if (img.src.indexOf('data:image/png') === 0) {{
+      cachedPngBlob = dataUriToBlob(img.src);
+      return;
+    }}
+    if (img.complete && img.naturalWidth > 0) {{
+      var c = document.createElement('canvas');
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      c.getContext('2d').drawImage(img, 0, 0);
+      c.toBlob(function(b) {{ if (b) cachedPngBlob = b; }}, 'image/png');
+    }}
+  }} catch (e) {{}}
+}}
+window.addEventListener('load', preparePngBlob);
+setTimeout(preparePngBlob, 200);
+
+function showSuccess() {{
+  var btn = document.getElementById('copyTableBtn');
+  btn.innerText = '✅ 복사 완료! 이제 네이버 블로그 글쓰기 창에서 Ctrl+V를 누르세요!';
+  btn.style.backgroundColor = '#10B981';
+  setTimeout(function() {{
+    btn.innerText = '📋 이 표(이미지) 전체 복사하기 (클릭 후 블로그에 Ctrl+V)';
+    btn.style.backgroundColor = '#2563EB';
+  }}, 3500);
+}}
+
+function fallbackExecCopy() {{
+  var target = document.getElementById('blogTableTarget');
+  try {{
+    var range = document.createRange();
+    range.selectNodeContents(target);
+    var sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    var ok = document.execCommand('copy');
+    sel.removeAllRanges();
+    if (ok) {{
+      showSuccess();
+      return true;
+    }}
+  }} catch (e) {{}}
+  return false;
+}}
+
+function copyRenderedTable() {{
+  var target = document.getElementById('blogTableTarget');
+  if (navigator.clipboard && window.ClipboardItem && cachedPngBlob) {{
+    try {{
+      var htmlBlob = new Blob([target.innerHTML], {{ type: 'text/html' }});
+      navigator.clipboard.write([new ClipboardItem({{ 'image/png': cachedPngBlob, 'text/html': htmlBlob }})]).then(function() {{
+        showSuccess();
+      }}).catch(function() {{
+        navigator.clipboard.write([new ClipboardItem({{ 'image/png': cachedPngBlob }})]).then(function() {{
+          showSuccess();
+        }}).catch(function() {{
+          if (!fallbackExecCopy()) alert('아래 이미지를 마우스 우클릭 → [이미지 복사] 해주세요.');
+        }});
+      }});
+      return;
+    }} catch (e) {{}}
+  }}
+  if (!fallbackExecCopy()) {{
+    alert('아래 이미지를 마우스 우클릭 → [이미지 복사] 또는 HTML 다운로드 후 열어 복사해주세요.');
+  }}
+}}
+</script>
+</body>
+</html>"""
+    components.html(box_html, height=iframe_h)
+
+
 def render_image_to_html_converter(prop_type: str, key_prefix: str, item_no: str = "001", clean_trade: str = "매매"):
     """
     중개대상물 표 옆에 나란히 배치되는 [이미지 ➔ HTML 변환기] 컴포넌트:
     1) 사용자가 이미지(사진, 평면도, 홍보물 등)를 업로드하면 Base64 data URI HTML 코드로 즉시 변환
     2) 변환된 이미지 미리보기 및 완성된 HTML 소스 코드 제공
-    3) [📋 이미지 HTML 복사] 원클릭 클립보드 복사 버튼 (블로그 글쓰기에 바로 붙여넣기 가능)
-    4) [💾 변환된 이미지 HTML (.html) 다운로드] 단독 다운로드 버튼
+    3) [📋 이 표(이미지) 전체 복사하기] 원클릭 복사 박스 (블로그 글쓰기에 Ctrl+V 즉시 반영)
+    4) [📋 HTML 코드 복사] 및 [💾 변환된 이미지 HTML (.html) 다운로드] 제공
     5) [📦 4종 일괄 다운로드(ZIP)] 번들 세션에 자동 포함 등록
     """
     prop_labels = {"apt": "아파트", "comm": "상가", "house": "주택", "factory": "공장"}
@@ -494,54 +830,30 @@ def render_image_to_html_converter(prop_type: str, key_prefix: str, item_no: str
     <img src="{data_uri}" alt="{type_label} 매물 이미지" style="max-width: 100%; height: auto; border-radius: 8px; box-shadow: 0 4px 14px rgba(0,0,0,0.12); display: inline-block;" />
 </div>'''
 
-            # 독립 실행형 전체 HTML 파일 바이트
-            standalone_html = f'''<!DOCTYPE html>
-<html lang="ko">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{type_label} 매물 이미지 - No.{clean_no}</title>
-    <style>
-        body {{
-            margin: 0;
-            padding: 30px 15px;
-            background-color: #F8FAFC;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            font-family: -apple-system, BlinkMacSystemFont, "Malgun Gothic", sans-serif;
-        }}
-        .img-container {{
-            max-width: 1080px;
-            width: 100%;
-            text-align: center;
-            background: #FFFFFF;
-            padding: 24px;
-            border-radius: 12px;
-            box-shadow: 0 4px 20px rgba(0,0,0,0.08);
-        }}
-        img {{
-            max-width: 100%;
-            height: auto;
-            border-radius: 8px;
-            box-shadow: 0 2px 10px rgba(0,0,0,0.06);
-        }}
-    </style>
-</head>
-<body>
-    <div class="img-container">
-        <h3 style="color:#1E293B; margin-top:0; margin-bottom:16px;">[{type_label} No.{clean_no}] 매물 이미지</h3>
-        <img src="{data_uri}" alt="{type_label} No.{clean_no} 매물 이미지" />
-    </div>
-</body>
-</html>'''
-
-            standalone_bytes = standalone_html.encode("utf-8")
+            # 독립 실행형 전체 HTML 파일 바이트 (상단 '이 표(이미지) 전체 복사하기' 파란 버튼 포함)
+            standalone_bytes = build_standalone_image_html_bytes(
+                data_uri=data_uri,
+                title=f"{type_label} 매물 이미지 - No.{clean_no}",
+                align_val="center",
+                max_w_val="100%",
+                radius_val="8px",
+                alt_text=f"{type_label} No.{clean_no} 매물 이미지"
+            )
             html_filename = f"이미지변환_{type_label}_{clean_no}.html"
 
             # 4종 일괄 다운로드 번들 캐시에 등록
             st.session_state[f"_bundle_image_html_bytes_{prop_type}"] = (standalone_bytes, html_filename)
             st.session_state[f"_bundle_image_html_code_{prop_type}"] = html_snippet
+
+            # 상단 원클릭 [이 표(이미지) 전체 복사하기] 파란색 박스
+            render_image_copy_guide_box(
+                data_uri=data_uri,
+                align_val="center",
+                max_w_val="100%",
+                radius_val="8px",
+                alt_text=f"{type_label} No.{clean_no} 매물 이미지",
+                compact=True
+            )
 
             # 이미지 미리보기
             st.image(img_bytes, caption=f"변환 완료: {uploaded_file.name} ({len(img_bytes)//1024:,} KB)", use_container_width=True)
@@ -5844,50 +6156,16 @@ def render_tab_image_to_html():
     <img src="{data_uri}" alt="매물 이미지 No.{target_item_no}" style="max-width: {max_w_val}; width: auto; height: auto; border-radius: {radius_val}; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12); display: inline-block;" />
 </div>'''
 
-            # 독립 실행형 완성본 .html 파일
+            # 독립 실행형 완성본 .html 파일 (상단 '이 표(이미지) 전체 복사하기' 파란 버튼 포함)
             prop_kr = {"apt": "아파트", "comm": "상가", "house": "주택", "factory": "공장"}.get(selected_prop_type, "매물")
-            standalone_html = f'''<!DOCTYPE html>
-<html lang="ko">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>[{prop_kr} No.{target_item_no}] 매물 이미지</title>
-    <style>
-        body {{
-            margin: 0;
-            padding: 30px 15px;
-            background-color: #F8FAFC;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            font-family: -apple-system, BlinkMacSystemFont, "Malgun Gothic", "맑은 고딕", sans-serif;
-        }}
-        .card {{
-            max-width: 1080px;
-            width: 100%;
-            text-align: center;
-            background: #FFFFFF;
-            padding: 24px;
-            border-radius: 14px;
-            box-shadow: 0 4px 24px rgba(0,0,0,0.08);
-        }}
-        img {{
-            max-width: 100%;
-            height: auto;
-            border-radius: {radius_val};
-            box-shadow: 0 2px 12px rgba(0,0,0,0.06);
-        }}
-    </style>
-</head>
-<body>
-    <div class="card">
-        <h3 style="color:#0F172A; margin-top:0; margin-bottom:18px;">[{prop_kr} No.{target_item_no}] 매물 이미지</h3>
-        <img src="{data_uri}" alt="매물 이미지" />
-    </div>
-</body>
-</html>'''
-
-            standalone_bytes = standalone_html.encode("utf-8")
+            standalone_bytes = build_standalone_image_html_bytes(
+                data_uri=data_uri,
+                title=f"[{prop_kr} No.{target_item_no}] 매물 이미지",
+                align_val=align_val,
+                max_w_val=max_w_val,
+                radius_val=radius_val,
+                alt_text=f"매물 이미지 No.{target_item_no}"
+            )
             clean_fn = f"이미지변환_{prop_kr}_{target_item_no}.html"
 
             # 4종 일괄 다운로드 캐시 자동 동기화
@@ -5895,6 +6173,16 @@ def render_tab_image_to_html():
             st.session_state[f"_bundle_image_html_code_{selected_prop_type}"] = html_snippet
 
             st.markdown("<br/>", unsafe_allow_html=True)
+
+            # 상단 원클릭 [이 표(이미지) 전체 복사하기] 파란색 안내 박스 (중개대상물표와 동일 UI)
+            render_image_copy_guide_box(
+                data_uri=data_uri,
+                align_val=align_val,
+                max_w_val=max_w_val,
+                radius_val=radius_val,
+                alt_text=f"매물 이미지 No.{target_item_no}",
+                compact=False
+            )
 
             # 좌우 2분할 (좌: 이미지 미리보기 / 우: HTML 코드 & 액션)
             col_view1, col_view2 = st.columns([1, 1])
