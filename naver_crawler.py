@@ -484,10 +484,24 @@ def parse_naver_clipboard_text(text: str) -> Dict[str, Any]:
     if detail_val:
         res["maintenance_detail"] = detail_val
 
-    # 10. 세대수
-    hh_match = re.search(r"(?:세대수|총세대수|해당면적\s*세대수)\s*[:|]?\s*(?:\n|\r\n)?\s*([^\n\r|]+)", text)
-    if hh_match:
-        res["households"] = hh_match.group(1).strip()
+    # 10. 세대수 (해당면적 세대수 최우선, 총세대수와 함께 있으면 '331세대 (총 1,572세대)' 병기)
+    pyeong_hh = re.search(r"해당면적\s*세대수\s*[:|]?\s*(?:\n|\r\n)?\s*([\d,]+\s*세대[^\n\r|]*)", text)
+    tot_hh_m = re.search(r"(?:총\s*세대수|총세대수)\s*[:|]?\s*(?:\n|\r\n)?\s*([\d,]+\s*세대[^\n\r|]*)", text)
+    if pyeong_hh:
+        p_str = pyeong_hh.group(1).strip()
+        if tot_hh_m and tot_hh_m.group(1).strip() not in p_str:
+            t_str = tot_hh_m.group(1).strip()
+            t_disp = t_str if t_str.startswith("총") else f"총 {t_str}"
+            res["households"] = f"{p_str} ({t_disp})"
+        else:
+            res["households"] = p_str
+    elif tot_hh_m:
+        t_str = tot_hh_m.group(1).strip()
+        res["households"] = t_str if t_str.startswith("총") else f"총 {t_str}"
+    else:
+        hh_match = re.search(r"(?:세대수|총세대수|해당면적\s*세대수)\s*[:|]?\s*(?:\n|\r\n)?\s*([^\n\r|]+)", text)
+        if hh_match:
+            res["households"] = hh_match.group(1).strip()
 
     # 11. 주차대수
     pk_match = re.search(r"(?:총주차대수|주차대수)\s*[:|]?\s*(?:\n|\r\n)?\s*([^\n\r|]+)", text)
@@ -1133,9 +1147,17 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
             if "화장실" in data_map:
                 res_data["restroom"] = data_map["화장실"].strip()
 
-            # 세대수
-            if "세대수" in data_map:
-                res_data["households"] = data_map["세대수"]
+            # 세대수 (해당면적 세대수 우선)
+            pyeong_hh_val = data_map.get("해당면적 세대수") or data_map.get("해당면적세대수")
+            tot_hh_val = data_map.get("총세대수") or data_map.get("세대수")
+            if pyeong_hh_val:
+                if tot_hh_val and tot_hh_val not in pyeong_hh_val:
+                    t_disp = tot_hh_val if tot_hh_val.startswith("총") else f"총 {tot_hh_val}"
+                    res_data["households"] = f"{pyeong_hh_val} ({t_disp})"
+                else:
+                    res_data["households"] = pyeong_hh_val
+            elif tot_hh_val:
+                res_data["households"] = tot_hh_val
 
             # 주차
             if "주차" in data_map:

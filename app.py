@@ -5080,7 +5080,11 @@ def render_tab_apt_ad():
         c_hs1, c_hs2 = st.columns(2)
         with c_hs1:
             st.markdown("<b>13. 해당면적 세대수</b>", unsafe_allow_html=True)
-            st.text_input("해당면적 세대수", key="ad_households")
+            st.text_input(
+                "해당면적 세대수",
+                key="ad_households",
+                help="건축물대장 및 매물번호 크롤링은 단지·동 전체 세대수만 제공합니다. 평형별 해당면적 세대수(예: 331세대)는 이 칸에서 수정하거나 [네이버 화면 복사 텍스트 붙여넣기]를 이용하세요."
+            )
         with c_hs2:
             st.markdown("<b>14. 종류</b>", unsafe_allow_html=True)
             st.text_input("종류", key="ad_building_use")
