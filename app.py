@@ -43,6 +43,7 @@ from thumbnail_generator import (
     render_commercial_lease_thumbnail,
     render_commercial_sale_thumbnail,
     render_a4_window_poster,
+    render_sold_overlay_image,
     ASSETS_DIR
 )
 from property_ad_spec import (
@@ -1568,9 +1569,9 @@ st.markdown("""
     /* ==================================================== */
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > div[role="tablist"],
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > [data-baseweb="tab-list"] {
-        gap: 24px !important;
+        gap: 14px !important;
         background-color: #F8FAFC !important;
-        padding: 12px 20px !important;
+        padding: 12px 16px !important;
         border-radius: 18px !important;
         margin-bottom: 26px !important;
         display: flex !important;
@@ -1582,9 +1583,9 @@ st.markdown("""
 
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > div[role="tablist"] > div[role="tab"],
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > [data-baseweb="tab-list"] > [data-baseweb="tab"] {
-        height: 70px !important;
-        min-height: 70px !important;
-        padding: 0 22px !important;
+        height: 66px !important;
+        min-height: 66px !important;
+        padding: 0 18px !important;
         border-radius: 14px !important;
         background-color: transparent !important;
         transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
@@ -1599,7 +1600,7 @@ st.markdown("""
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > div[role="tablist"] > div[role="tab"] *,
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > div[role="tablist"] > div[role="tab"] p,
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > [data-baseweb="tab-list"] > [data-baseweb="tab"] * {
-        font-size: 30px !important;
+        font-size: 25px !important;
         font-weight: 800 !important;
         line-height: 1.3 !important;
         color: #475569 !important;
@@ -6399,7 +6400,210 @@ def render_tab_image_to_html():
 
 
 # ====================================================
-# 🌟 최상위 메인 메뉴 탭: 썸네일 / 창문부착용A4 / 중개대상물표시 / 이미지➔HTML / 매물보관함
+# [ 탭 6 ] 🏷️ 판매완료 썸네일 스탬프 전용 메인 탭
+# ====================================================
+def render_tab_sold_complete():
+    """
+    [메인 대메뉴 탭] 🏷️ 판매완료 스탬프 생성기:
+    - 기존 썸네일/매물 이미지를 업로드하면 선명한 빨간색 라운드 박스 '판매완료' 문구를 즉시 합성
+    - 기본 스타일: 빨강(#E60000) 배경 + 흰색 굵은 테두리 + 굵은 흰색 '판매완료' (중앙 배치)
+    - 크기(%), 투명도(%), 배경/글자/테두리 색깔, 위치(상하/좌우), 회전 각도 실시간 자유 조절
+    - 완성 이미지 PNG 즉시 다운로드 & 원클릭 블로그 붙여넣기(순수 image/png 클립보드 복사)
+    """
+    st.markdown("""
+    <div style="background: linear-gradient(135deg, #7F1D1D 0%, #B91C1C 55%, #DC2626 100%); border-left: 6px solid #FDE047; padding: 18px 24px; border-radius: 12px; margin-bottom: 20px; color: #FFFFFF; box-shadow: 0 4px 16px rgba(185, 28, 28, 0.22);">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+            <div>
+                <span style="font-size: 21px; font-weight: 900; color: #FFFFFF;">
+                    🏷️ 판매완료 썸네일 스탬프 생성기
+                </span><br/>
+                <span style="font-size: 13.5px; color: #FEE2E2; margin-top: 5px; display:inline-block; line-height: 1.5;">
+                    기존에 만들어 두신 <b>썸네일 이미지</b>를 올리시면 깔끔한 <b>[판매완료]</b> 배지를 1초 만에 합성해 드립니다. 크기 · 투명도 · 색깔 · 위치를 실시간으로 조절하세요!
+                </span>
+            </div>
+            <span style="background: rgba(255,255,255,0.18); border: 1.5px solid rgba(255,255,255,0.5); color: #FFFFFF; font-size: 13px; font-weight: 800; padding: 6px 14px; border-radius: 20px;">
+                거래완료 1초 변환
+            </span>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    # 세션 기본값 초기화 (대표님 첨부 이미지와 동일한 기본 스타일)
+    sold_defaults = {
+        "sold_text": "판매완료",
+        "sold_bg_color": "#E60000",
+        "sold_text_color": "#FFFFFF",
+        "sold_border_color": "#FFFFFF",
+        "sold_scale_pct": 100,
+        "sold_opacity_pct": 100,
+        "sold_pos_y_pct": 49,
+        "sold_pos_x_pct": 50,
+        "sold_border_w": 8,
+        "sold_angle_deg": 0,
+    }
+    for k, v in sold_defaults.items():
+        if k not in st.session_state:
+            st.session_state[k] = v
+
+    uploaded_sold_img = st.file_uploader(
+        "판매완료 표시를 넣을 썸네일 이미지를 끌어다 놓거나 선택하세요 (PNG, JPG, JPEG, WEBP)",
+        type=["png", "jpg", "jpeg", "webp"],
+        key="sold_tab_uploader",
+        help="썸네일 PNG/JPG 파일을 올리시면 우측 미리보기에 즉시 판매완료 배지가 합성됩니다."
+    )
+
+    col_ctrl, col_prev = st.columns([1.0, 1.15])
+
+    with col_ctrl:
+        st.markdown("### 🎨 판매완료 배지 스타일 설정")
+
+        # 1. 표시 문구 & 빠른 문구 프리셋
+        st.text_input("표시 문구", key="sold_text", placeholder="예: 판매완료, 계약완료, 거래완료")
+        st.caption("빠른 문구 선택:")
+        qc1, qc2, qc3, qc4 = st.columns(4)
+        for col_q, q_txt in [(qc1, "판매완료"), (qc2, "계약완료"), (qc3, "거래완료"), (qc4, "임대완료")]:
+            with col_q:
+                if st.button(q_txt, key=f"sold_qtxt_{q_txt}", use_container_width=True):
+                    st.session_state["sold_text"] = q_txt
+                    st.rerun()
+
+        st.markdown("<hr style='margin:14px 0; border:none; border-top:1px solid #E2E8F0;'/>", unsafe_allow_html=True)
+
+        # 2. 크기 & 투명도 슬라이더
+        st.slider(
+            "📏 배지 크기 (%)",
+            min_value=40,
+            max_value=150,
+            step=2,
+            key="sold_scale_pct",
+            help="기본값 100%가 대표님 예시와 동일한 크기입니다."
+        )
+        st.slider(
+            "💧 투명도 (%)",
+            min_value=15,
+            max_value=100,
+            step=5,
+            key="sold_opacity_pct",
+            help="100%는 선명한 불투명(기본), 숫자를 낮추면 뒤 배경 사진이 은은하게 비쳐 보입니다."
+        )
+
+        st.markdown("<hr style='margin:14px 0; border:none; border-top:1px solid #E2E8F0;'/>", unsafe_allow_html=True)
+
+        # 3. 색깔 설정 (배경색 + 글자색 + 테두리색) & 빠른 색상 프리셋
+        st.markdown("**🎨 배지 색깔 설정**")
+        cc1, cc2, cc3 = st.columns(3)
+        with cc1:
+            st.color_picker("배경 색깔", key="sold_bg_color")
+        with cc2:
+            st.color_picker("글자 색깔", key="sold_text_color")
+        with cc3:
+            st.color_picker("테두리 색깔", key="sold_border_color")
+
+        st.caption("빠른 배경색 선택:")
+        pc1, pc2, pc3, pc4, pc5 = st.columns(5)
+        color_presets = [
+            (pc1, "🔴 빨강", "#E60000"),
+            (pc2, "🟠 주황", "#EA580C"),
+            (pc3, "🔵 네이비", "#1E3A8A"),
+            (pc4, "⚫ 블랙", "#111827"),
+            (pc5, "🟢 그린", "#059669"),
+        ]
+        for col_p, p_lbl, p_hex in color_presets:
+            with col_p:
+                if st.button(p_lbl, key=f"sold_cp_{p_hex}", use_container_width=True):
+                    st.session_state["sold_bg_color"] = p_hex
+                    st.rerun()
+
+        st.markdown("<hr style='margin:14px 0; border:none; border-top:1px solid #E2E8F0;'/>", unsafe_allow_html=True)
+
+        # 4. 위치 · 테두리 굵기 · 각도 미세 조정
+        with st.expander("📐 위치 · 테두리 굵기 · 각도 미세 조정 (선택)", expanded=False):
+            st.slider("세로 위치 (위 10% ↕ 아래 90%)", min_value=10, max_value=90, step=1, key="sold_pos_y_pct")
+            st.slider("가로 위치 (좌 10% ↔ 우 90%)", min_value=10, max_value=90, step=1, key="sold_pos_x_pct")
+            st.slider("테두리 굵기 (px)", min_value=0, max_value=16, step=1, key="sold_border_w")
+            st.slider("회전 각도 (°)", min_value=-30, max_value=30, step=1, key="sold_angle_deg")
+
+        st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+        if st.button("🔄 기본 '판매완료' 스타일로 복원", use_container_width=True, key="sold_reset_defaults_btn"):
+            for k, v in sold_defaults.items():
+                st.session_state[k] = v
+            st.rerun()
+
+    with col_prev:
+        st.markdown("### 🖼️ 완성 이미지 실시간 미리보기")
+        if uploaded_sold_img is not None:
+            try:
+                src_bytes = uploaded_sold_img.getvalue()
+                result_img = render_sold_overlay_image(
+                    source_image=src_bytes,
+                    stamp_text=st.session_state["sold_text"],
+                    bg_color=st.session_state["sold_bg_color"],
+                    text_color=st.session_state["sold_text_color"],
+                    border_color=st.session_state["sold_border_color"],
+                    scale_pct=st.session_state["sold_scale_pct"],
+                    opacity_pct=st.session_state["sold_opacity_pct"],
+                    pos_y_pct=st.session_state["sold_pos_y_pct"],
+                    pos_x_pct=st.session_state["sold_pos_x_pct"],
+                    border_width_px=st.session_state["sold_border_w"],
+                    angle_deg=st.session_state["sold_angle_deg"],
+                )
+                out_buf = io.BytesIO()
+                result_img.save(out_buf, format="PNG")
+                out_png_bytes = out_buf.getvalue()
+
+                orig_stem = os.path.splitext(uploaded_sold_img.name)[0]
+                safe_stamp = re.sub(r'[\\/*?:"<>|\s]+', '_', str(st.session_state["sold_text"] or "판매완료")).strip("_") or "판매완료"
+                out_filename = f"{safe_stamp}_{orig_stem}.png"
+
+                st.image(
+                    out_png_bytes,
+                    caption=f"완성 미리보기: {out_filename} ({result_img.width}×{result_img.height}px)",
+                    use_container_width=True
+                )
+
+                # 1. PNG 파일 다운로드
+                st.download_button(
+                    label=f"💾 {st.session_state['sold_text'] or '판매완료'} 이미지 저장 (.png)",
+                    data=out_png_bytes,
+                    file_name=out_filename,
+                    mime="image/png",
+                    type="primary",
+                    use_container_width=True,
+                    key="sold_dl_png_btn"
+                )
+
+                # 2. 네이버 블로그 바로 붙여넣기용 순수 image/png 원클릭 복사 박스
+                b64_sold = base64.b64encode(out_png_bytes).decode("ascii")
+                sold_data_uri = f"data:image/png;base64,{b64_sold}"
+                render_image_copy_guide_box(
+                    data_uri=sold_data_uri,
+                    align_val="center",
+                    max_w_val="100%",
+                    radius_val="0px",
+                    alt_text=out_filename,
+                    compact=True
+                )
+            except Exception as e:
+                st.error(f"판매완료 이미지 합성 중 오류가 발생했습니다: {e}")
+        else:
+            st.markdown("""
+            <div style="background:#F8FAFC; border:2px dashed #CBD5E1; border-radius:14px; padding:48px 24px; text-align:center; color:#475569;">
+                <div style="display:inline-block; background:#E60000; color:#FFFFFF; font-size:28px; font-weight:900; padding:14px 44px; border-radius:16px; border:4px solid #FFFFFF; box-shadow:0 6px 18px rgba(230,0,0,0.28); margin-bottom:18px;">
+                    판매완료
+                </div>
+                <div style="font-size:15px; font-weight:700; color:#1E293B; margin-bottom:6px;">
+                    상단 업로드 칸에 썸네일 이미지를 올려주세요!
+                </div>
+                <div style="font-size:13px; color:#64748B; line-height:1.6;">
+                    이미지를 올리시면 위와 같은 <b>판매완료 배지</b>가 즉시 합성되며,<br/>
+                    좌측 슬라이더와 컬러피커로 <b>크기 · 투명도 · 색깔 · 위치</b>를 실시간으로 조정할 수 있습니다.
+                </div>
+            </div>
+            """, unsafe_allow_html=True)
+
+
+# ====================================================
+# 🌟 최상위 메인 메뉴 탭: 썸네일 / 창문부착용A4 / 중개대상물표시 / 이미지➔HTML / 매물보관함 / 판매완료
 # ====================================================
 st.markdown("""
 <style>
@@ -6408,9 +6612,9 @@ st.markdown("""
     /* ==================================================== */
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > div[role="tablist"],
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > [data-baseweb="tab-list"] {
-        gap: 24px !important;
+        gap: 14px !important;
         background-color: #F8FAFC !important;
-        padding: 12px 20px !important;
+        padding: 12px 16px !important;
         border-radius: 18px !important;
         margin-bottom: 26px !important;
         display: flex !important;
@@ -6422,9 +6626,9 @@ st.markdown("""
 
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > div[role="tablist"] > div[role="tab"],
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > [data-baseweb="tab-list"] > [data-baseweb="tab"] {
-        height: 70px !important;
-        min-height: 70px !important;
-        padding: 0 22px !important;
+        height: 66px !important;
+        min-height: 66px !important;
+        padding: 0 18px !important;
         border-radius: 14px !important;
         background-color: transparent !important;
         transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
@@ -6439,7 +6643,7 @@ st.markdown("""
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > div[role="tablist"] > div[role="tab"] *,
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > div[role="tablist"] > div[role="tab"] p,
     .block-container > div[data-testid="stVerticalBlock"] > div[data-testid="stTabs"] > div > [data-baseweb="tab-list"] > [data-baseweb="tab"] * {
-        font-size: 30px !important;
+        font-size: 25px !important;
         font-weight: 800 !important;
         line-height: 1.3 !important;
         color: #475569 !important;
@@ -6539,8 +6743,8 @@ ad_sub_def = st.session_state.pop("_override_ad_sub", None)
 thumb_sub_def = st.session_state.pop("_override_thumb_sub", None)
 poster_sub_def = st.session_state.pop("_override_poster_sub", None)
 
-tab_main_thumb, tab_main_poster, tab_main_ad, tab_main_img_conv, tab_main_storage = safe_tabs(
-    ["🖼️ 썸네일", "🖨️ 창문부착용A4", "📋 중개대상물표시", "🖼️ 이미지➔HTML 변환", "📁 매물보관함"],
+tab_main_thumb, tab_main_poster, tab_main_ad, tab_main_img_conv, tab_main_storage, tab_main_sold = safe_tabs(
+    ["🖼️ 썸네일", "🖨️ 창문부착용A4", "📋 중개대상물표시", "🖼️ 이미지➔HTML 변환", "📁 매물보관함", "🏷️ 판매완료"],
     default=main_def
 )
 
@@ -6591,6 +6795,9 @@ with tab_main_img_conv:
 
 with tab_main_storage:
     render_tab_storage(safe_set_session_state, queue_state_update)
+
+with tab_main_sold:
+    render_tab_sold_complete()
 
 def render_tab_restoration_script():
     """st.rerun() 후에도 사용자가 작업 중이던 메인 탭 및 서브 탭을 안전하고 신속하게 자동 복원합니다."""

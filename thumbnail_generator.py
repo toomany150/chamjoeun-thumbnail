@@ -1795,3 +1795,141 @@ def render_a4_window_poster(
     return final_poster
 
 
+def render_sold_overlay_image(
+    source_image,
+    stamp_text: str = "판매완료",
+    bg_color: str = "#E60000",
+    text_color: str = "#FFFFFF",
+    border_color: str = "#FFFFFF",
+    scale_pct: int = 100,
+    opacity_pct: int = 100,
+    pos_y_pct: int = 49,
+    pos_x_pct: int = 50,
+    border_width_px: int = 8,
+    angle_deg: int = 0
+) -> Image.Image:
+    """
+    기존 썸네일/매물 이미지 위에 깔끔한 라운드 사각형 '판매완료' 배지를 합성합니다.
+    - 기본 스타일: 선명한 빨간색(#E60000) 둥근 사각형 + 흰색 굵은 테두리 + 굵은 흰색 고딕 '판매완료'
+    - 크기(scale_pct), 투명도(opacity_pct), 배경/글자/테두리 색깔, 위치(X/Y), 각도 자유 조절
+    """
+    if isinstance(source_image, (bytes, bytearray)):
+        base_img = Image.open(io.BytesIO(source_image))
+    elif isinstance(source_image, str):
+        base_img = Image.open(source_image)
+    elif isinstance(source_image, Image.Image):
+        base_img = source_image.copy()
+    else:
+        base_img = Image.open(source_image)
+
+    base_img = ImageOps.exif_transpose(base_img).convert("RGBA")
+    W, H = base_img.size
+
+    label = (stamp_text or "판매완료").strip() or "판매완료"
+    scale = max(0.35, min(1.8, float(scale_pct) / 100.0))
+    opacity = max(0.05, min(1.0, float(opacity_pct) / 100.0))
+
+    # 1080px 정방형 썸네일 기준으로 비율 산출 (가로 58%, 세로 17.5% — 대표님 예시 이미지 기준)
+    ref_dim = min(W, H)
+    box_w = int(ref_dim * 0.58 * scale)
+    box_h = int(ref_dim * 0.175 * scale)
+    border_w = max(0, int(round(border_width_px * (ref_dim / 1080.0) * scale)))
+
+    # 글자 크기 산출 및 긴 문구 자동 맞춤
+    font_size = max(18, int(box_h * 0.54))
+    font = get_font("NanumGothicExtraBold.ttf", font_size)
+    tb = font.getbbox(label)
+    tw, th = tb[2] - tb[0], tb[3] - tb[1]
+
+    pad_x = max(24, int(box_h * 0.34))
+    max_allowed_w = int(W * 0.92)
+    if tw + pad_x * 2 > box_w:
+        # 문구가 길면 박스를 최대 92%까지 먼저 확장하고, 그래도 넘치면 폰트 축소
+        box_w = min(max_allowed_w, tw + pad_x * 2)
+        while (tw + pad_x * 2 > box_w) and font_size > 16:
+            font_size -= 2
+            font = get_font("NanumGothicExtraBold.ttf", font_size)
+            tb = font.getbbox(label)
+            tw, th = tb[2] - tb[0], tb[3] - tb[1]
+
+    radius = max(8, int(min(box_w, box_h) * 0.19))
+
+    # 2배 수퍼샘플링으로 배지 레이어(그림자 + 빨간 박스 + 흰 테두리 + 글자)를 초선명 렌더링
+    ss = 2
+    shadow_pad = int(ref_dim * 0.04)
+    lw = (box_w + shadow_pad * 2) * ss
+    lh = (box_h + shadow_pad * 2) * ss
+    badge_ss = Image.new("RGBA", (lw, lh), (0, 0, 0, 0))
+
+    x0 = shadow_pad * ss
+    y0 = shadow_pad * ss
+    x1 = (shadow_pad + box_w) * ss
+    y1 = (shadow_pad + box_h) * ss
+    rad_ss = radius * ss
+    bw_ss = border_w * ss
+
+    # 은은한 외곽 그림자 (입체감)
+    shadow_layer = Image.new("RGBA", (lw, lh), (0, 0, 0, 0))
+    s_draw = ImageDraw.Draw(shadow_layer)
+    sh_off = max(2, int(ref_dim * 0.006 * ss))
+    s_draw.rounded_rectangle(
+        [(x0, y0 + sh_off), (x1, y1 + sh_off)],
+        radius=rad_ss,
+        fill=(0, 0, 0, 75)
+    )
+    shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=max(4, int(ref_dim * 0.012 * ss))))
+    badge_ss = Image.alpha_composite(badge_ss, shadow_layer)
+
+    # 배지 본체 + 테두리
+    b_draw = ImageDraw.Draw(badge_ss)
+    fill_rgba = _to_rgba(bg_color, (230, 0, 0, 255))
+    fill_rgba = (fill_rgba[0], fill_rgba[1], fill_rgba[2], 255)
+    border_rgba = _to_rgba(border_color, (255, 255, 255, 255))
+    border_rgba = (border_rgba[0], border_rgba[1], border_rgba[2], 255)
+    text_rgba = _to_rgba(text_color, (255, 255, 255, 255))
+    text_rgba = (text_rgba[0], text_rgba[1], text_rgba[2], 255)
+
+    b_draw.rounded_rectangle(
+        [(x0, y0), (x1, y1)],
+        radius=rad_ss,
+        fill=fill_rgba,
+        outline=border_rgba if bw_ss > 0 else None,
+        width=bw_ss
+    )
+
+    # 굵은 중앙 정렬 텍스트 (수퍼샘플링 폰트)
+    font_ss = get_font("NanumGothicExtraBold.ttf", font_size * ss)
+    tb_ss = font_ss.getbbox(label)
+    tw_ss = tb_ss[2] - tb_ss[0]
+    th_ss = tb_ss[3] - tb_ss[1]
+    tx = x0 + ((x1 - x0) - tw_ss) // 2 - tb_ss[0]
+    ty = y0 + ((y1 - y0) - th_ss) // 2 - tb_ss[1]
+    b_draw.text((tx, ty), label, fill=text_rgba, font=font_ss)
+
+    # 1배율로 LANCZOS 다운샘플링 (완벽한 안티앨리어싱)
+    badge = badge_ss.resize((box_w + shadow_pad * 2, box_h + shadow_pad * 2), Image.Resampling.LANCZOS)
+
+    # 회전 각도 적용 (기본 0도)
+    if angle_deg and int(angle_deg) != 0:
+        badge = badge.rotate(float(angle_deg), resample=Image.Resampling.BICUBIC, expand=True)
+
+    # 투명도 일괄 적용 (배경+테두리+글자가 경계 겹침 없이 균일하게 반투명 처리)
+    if opacity < 0.999:
+        r_c, g_c, b_c, a_c = badge.split()
+        a_c = a_c.point(lambda p: int(round(p * opacity)))
+        badge = Image.merge("RGBA", (r_c, g_c, b_c, a_c))
+
+    # 지정된 중심 좌표(pos_x_pct, pos_y_pct)에 정확히 합성
+    cx = int(W * (float(pos_x_pct) / 100.0))
+    cy = int(H * (float(pos_y_pct) / 100.0))
+    paste_x = cx - badge.width // 2
+    paste_y = cy - badge.height // 2
+
+    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    overlay.paste(badge, (paste_x, paste_y), badge)
+
+    composed = Image.alpha_composite(base_img, overlay).convert("RGB")
+    return composed
+
+
+
