@@ -403,5 +403,50 @@ class TestDocumentParser(unittest.TestCase):
         self.assertEqual(parsed_all.get("zone_region"), "일반상업지역")
         self.assertEqual(parsed_all.get("official_price"), "3,500,000원/㎡")
 
+    def test_ocr_noisy_location_and_crawl_fusion(self):
+        from document_parser import merge_crawled_and_document_data, extract_approval_date
+
+        # 실제 OCR에서 발생한 가로 표 열 넘침 재현 테스트
+        noisy_ocr_text = """
+        집합건축물대장(표제부)
+        발급일: 2026-12-02
+        대지위치  부산광역시 사상구 덕포동        BE 사상중흥에스-클래     5        * 08/0가구/192세대
+        층수: 지상 36층 / 지하 3층
+        변동일: 2023-07-28
+        허가일 | 착공일 | 사용승인일
+        2020-03-10 | 2020-04-15 | 2023-07-19
+        """
+        doc_res = parse_building_register_title(noisy_ocr_text)
+        # 1) 주소에 OCR 노이즈(BE, *, 08/0가구/192세대)가 절대 포함되지 않아야 함
+        self.assertNotIn("BE", doc_res.get("location", ""))
+        self.assertNotIn("가구", doc_res.get("location", ""))
+        self.assertNotIn("192세대", doc_res.get("location", ""))
+        self.assertIn("부산광역시 사상구 덕포동", doc_res.get("location", ""))
+
+        # 2) 사용승인일: 발급일(2026-12-02)이나 변동일(2023-07-28)이 아닌 실제 사용승인일(2023-07-19) 추출
+        self.assertEqual(extract_approval_date(noisy_ocr_text), "2023년 07월 19일")
+        self.assertEqual(doc_res.get("approval_date"), "2023년 07월 19일")
+
+        # 3) 네이버 크롤링 데이터와 병합 시:
+        #    - 가격(5억 8,000만 원)은 네이버 원본 100% 보존
+        #    - 대장 OCR 주소에 지번 숫자가 빠졌으므로 네이버 완전 주소(덕포동 795) 유지
+        #    - 층수는 '총 36층 / 36층'으로 망가지지 않고 '25층 / 36층' 유지
+        #    - 사용승인일은 대장에서 실제 추출된 2023년 07월 19일 최우선 반영
+        crawled = {
+            "location": "부산시 사상구 덕포동 795 (사상중흥S-클래스 105동)",
+            "price_text": "5억 8,000만 원",
+            "trade_type": "매매",
+            "floor_info": "25층 / 36층",
+            "approval_date": "2023년 07월 28일",
+            "households": "총 1,572세대",
+        }
+        merged = merge_crawled_and_document_data(crawled, doc_res)
+        self.assertEqual(merged["price_text"], "5억 8,000만 원")
+        self.assertIn("덕포동 795", merged["location"])
+        self.assertNotIn("BE", merged["location"])
+        self.assertEqual(merged["floor_info"], "25층 / 36층")
+        self.assertEqual(merged["approval_date"], "2023년 07월 19일")
+
+
 if __name__ == "__main__":
     unittest.main()

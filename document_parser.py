@@ -333,6 +333,93 @@ def _is_header_noise(val: str) -> bool:
     return any(nt in v_clean for nt in noise_tokens)
 
 
+def _is_clean_jibun(val: str) -> bool:
+    """지번 값이 순수 지번(예: 795, 191-2, 산 12-3)인지 엄격 검증합니다."""
+    if not val:
+        return False
+    v = val.strip()
+    return bool(re.match(r"^(?:산\s*)?\d{1,5}(?:-\d{1,5})?(?:\s*번지)?$", v))
+
+
+def _sanitize_location_str(raw: str) -> str:
+    """
+    정부24/세움터 OCR 표에서 대지위치(소재지) 옆 칸의 명칭·호수·가구수·세대수·특수문자 노이즈가
+    함께 딸려 들어오는 현상(예: '부산광역시 사상구 덕포동        BE 사상중흥에스-클래     5        * 08/0가구/192세대')을
+    완벽하게 정제하여 순수 한국 주소 문자열만 남깁니다.
+    """
+    if not raw:
+        return ""
+    s = str(raw).strip()
+
+    # 1. OCR 가로 표 열 구분(2칸 이상 연속 공백) 또는 특수문자/호수·가구·세대 노이즈가 시작되는 지점에서 즉시 절단
+    s = re.split(r"\s{2,}", s)[0].strip()
+    s = re.split(r"(?:\*|ㆍ|•|\d+\s*호\s*/|\d+\s*가구|\d+\s*세대|호수|가구수|세대수|명칭|대지면적|연면적|건축면적)", s)[0].strip()
+    # 괄호 밖의 OCR 영문 2글자 이상 잡음(예: 'BE 사상중흥...') 제거
+    s = re.sub(r"\s+[A-Z]{2,}\b.*$", "", s).strip()
+    s = re.sub(r"\s+", " ", s).strip()
+
+    if not s or _is_header_noise(s):
+        return ""
+
+    # 2. 순수 한국 주소(시도 + 시군구 + 읍면동리가 [+ 지번] 또는 도로명)로 정밀 추출 검증
+    sido_pat = r"(?:서울특별시|부산광역시|대구광역시|인천광역시|광주광역시|대전광역시|울산광역시|세종특별자치시|경기도|강원특별자치도|강원도|충청북도|충청남도|전북특별자치도|전라북도|전라남도|경상북도|경상남도|제주특별자치도|서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주)"
+    # 괄호 부가정보 보존 (예: '(사상 중흥S-클래스 105동)')
+    paren_suffix = ""
+    pm = re.search(r"(\([^()]{2,50}\))\s*$", s)
+    if pm:
+        cand_p = pm.group(1)
+        if not any(bad in cand_p for bad in ["가구", "세대", "*", "호/"]):
+            paren_suffix = cand_p
+            s = s[:pm.start()].strip()
+
+    # 도로명주소 패턴
+    m_road = re.search(
+        sido_pat + r"\s+[가-힣]+[시군구]\s+(?:[가-힣]+[구읍면]\s+)?[가-힣0-9\-]+(?:로|길)\s*\d+(?:-\d+)?",
+        s
+    )
+    if m_road:
+        res_addr = m_road.group(0).strip()
+        return f"{res_addr} {paren_suffix}".strip() if paren_suffix else res_addr
+
+    # 지번주소 패턴 (동/리/가 + 선택적 산/지번 숫자)
+    m_jibun = re.search(
+        sido_pat + r"\s+[가-힣]+[시군구]\s+(?:[가-힣]+[구읍면]\s+)?[가-힣0-9]+(?:동|리|가)(?:\s+(?:산\s*)?\d{1,5}(?:-\d{1,5})?)?",
+        s
+    )
+    if m_jibun:
+        res_addr = m_jibun.group(0).strip()
+        return f"{res_addr} {paren_suffix}".strip() if paren_suffix else res_addr
+
+    # 시/도 없이 구/동/지번 형태
+    m_short = re.search(r"[가-힣]+[시군구]\s+[가-힣0-9]+(?:동|리|가)(?:\s+(?:산\s*)?\d{1,5}(?:-\d{1,5})?)?", s)
+    if m_short:
+        res_addr = m_short.group(0).strip()
+        return f"{res_addr} {paren_suffix}".strip() if paren_suffix else res_addr
+
+    return ""
+
+
+def _sanitize_building_name(raw: str) -> str:
+    """건축물명칭에서 OCR 열 넘침·특수문자·가구/세대 노이즈를 제거합니다."""
+    if not raw:
+        return ""
+    s = re.split(r"\s{2,}", str(raw).strip())[0].strip()
+    s = re.sub(r"(?:\*|호수|가구수|세대수|호명칭|호명\s*침|\d+\s*가구|\d+\s*세대).*$", "", s).strip()
+    s = re.sub(r"^[A-Z]{2,3}\s+", "", s).strip()
+    if len(s) < 2 or _is_header_noise(s):
+        return ""
+    return s
+
+
+def _addr_has_lot_or_road_number(addr: str) -> bool:
+    """주소 문자열에 실제 지번(예: 덕포동 795, 191-2) 또는 도로명 건물번호(예: 사상로 300)가 포함되어 있는지 확인합니다."""
+    if not addr:
+        return False
+    # 괄호 안의 동호수(105동 등)는 제외하고 본주소 부분만 검사
+    base = re.sub(r"\([^)]*\)", "", addr).strip()
+    return bool(re.search(r"(?:동|리|가|로|길)\s+(?:산\s*)?\d+(?:-\d+)?\b", base))
+
+
 # 대한민국 국토계획법상 법정 용도지역 표준 목록 (세부/구체적 명칭 우선 정렬)
 LEGAL_ZONING_REGIONS = [
     "제1종전용주거지역", "제2종전용주거지역", "전용주거지역",
@@ -432,46 +519,84 @@ def _normalize_date_str(raw_date: str) -> str:
     return raw_date.strip()
 
 
+def _is_valid_approval_date(raw_date: str) -> bool:
+    """추출된 날짜가 실제 건축물 사용승인일 범위(1945~2035년, 유효 월/일)인지 검증합니다."""
+    nums = re.findall(r"\d+", raw_date or "")
+    if len(nums) >= 3:
+        y, m, d = int(nums[0]), int(nums[1]), int(nums[2])
+    elif len(nums) == 1 and len(nums[0]) == 8:
+        y, m, d = int(nums[0][:4]), int(nums[0][4:6]), int(nums[0][6:])
+    else:
+        return False
+    return (1945 <= y <= 2035) and (1 <= m <= 12) and (1 <= d <= 31)
+
+
 def extract_approval_date(text: str) -> Optional[str]:
     """
-    건축물대장 텍스트에서 16번 점검항목인 사용승인일(준공일)을 정밀 추출합니다.
-    - 정부24 / 세움터 헤더행(허가일 | 착공일 | 사용승인일) 아래 데이터행(date1 | date2 | date3) 구조에서
-      허가일(date1)을 사용승인일로 잘못 가져오는 치명적 오류를 원천 차단합니다.
+    건축물대장 텍스트에서 사용승인일(준공일)을 정밀 추출합니다.
+    - 정부24 / 세움터 헤더행(허가일 | 착공일 | 사용승인일) 아래 데이터행 구조에서
+      허가일/착공일/발급일/변동일을 사용승인일로 잘못 가져오는 치명적 오류를 원천 차단합니다.
     """
     if not text:
         return None
 
-    # 1. 같은 라인에 직접 키와 날짜가 매칭되는 경우 (예: 사용승인일자: 2018-06-15, 사용승인일 | 2018.06.15)
-    for line in text.split("\n"):
-        if any(k in line for k in ["사용승인", "준공일", "준공인가", "사용검사"]):
+    date_pat = r"(\d{4}\s*[./\-년]\s*\d{1,2}\s*[./\-월]\s*\d{1,2}\s*[일.]?|\b(?:19|20)\d{6}\b)"
+    skip_line_kw = ["발급일", "출력일", "열람일", "발행일", "변동일", "작성일", "기준일"]
+    lines = text.split("\n")
+
+    # 1. 같은 라인에 직접 키와 날짜가 매칭되는 경우 (예: 사용승인일자: 2018-06-15, 사용승인일 | 2018. 06. 15.)
+    for line in lines:
+        if any(sk in line for sk in skip_line_kw) and not any(k in line for k in ["사용승인", "사용 승인", "준공일", "준공인가"]):
+            continue
+        if re.search(r"(?:사\s*용\s*승\s*인|준\s*공\s*일|준공인가|사용검사)", line):
             # 헤더행만 있는 라인(예: 허가일 | 착공일 | 사용승인일)은 스킵
             if any(h in line for h in ["허가일", "착공일"]) and not re.search(r"\d{4}", line):
                 continue
-            m = re.search(r"(?:사용\s*승인일(?:자)?|준공일(?:자)?|준공인가일|사용검사일)\s*[:|]?\s*(\d{4}[.\-년\s]+\d{1,2}[.\-월\s]+\d{1,2}일?|\d{8})", line)
-            if m:
+            m = re.search(
+                r"(?:사\s*용\s*승\s*인\s*일(?:자)?|준\s*공\s*일(?:자)?|준공인가일|사용검사일)\s*[:|]?\s*" + date_pat,
+                line
+            )
+            if m and _is_valid_approval_date(m.group(1)):
                 return _normalize_date_str(m.group(1))
 
-    # 2. 표 형태 (헤더행에 허가일, 착공일, 사용승인일이 있고 다음 행에 날짜들이 순서대로 있는 경우)
-    table_m = re.search(r"(?:허가일|허가일자)[\s\S]*?(?:착공일|착공일자)[\s\S]*?(?:사용승인일|사용승인일자)[\s\S]*?\n[^\n\d]*?(\d{4}[.\-년\s]+\d{1,2}[.\-월\s]+\d{1,2}일?)[\s\S]*?(\d{4}[.\-년\s]+\d{1,2}[.\-월\s]+\d{1,2}일?)[\s\S]*?(\d{4}[.\-년\s]+\d{1,2}[.\-월\s]+\d{1,2}일?)", text)
-    if table_m:
-        return _normalize_date_str(table_m.group(3))
+    # 2. 표 형태 (헤더행에 '사용승인일'이 있고, 바로 아래 1~3줄 데이터행에 날짜들이 있는 경우)
+    for idx, line in enumerate(lines):
+        if re.search(r"(?:사\s*용\s*승\s*인\s*일|사용승인일자|준\s*공\s*일)", line):
+            has_perm_or_start = any(h in line for h in ["허가일", "착공일", "허가", "착공"])
+            for offset in range(1, 4):
+                if idx + offset >= len(lines):
+                    break
+                next_line = lines[idx + offset].strip()
+                if not next_line:
+                    continue
+                if any(sk in next_line for sk in skip_line_kw):
+                    continue
+                found = [d for d in re.findall(date_pat, next_line) if _is_valid_approval_date(d)]
+                if not found:
+                    continue
+                if len(found) >= 3:
+                    # 허가일 | 착공일 | 사용승인일 순서의 3번째
+                    return _normalize_date_str(found[2])
+                elif len(found) == 2 and has_perm_or_start:
+                    # 허가일/착공일 중 하나가 비어 있고 우측 끝이 사용승인일인 경우
+                    return _normalize_date_str(found[-1])
+                elif len(found) == 1:
+                    return _normalize_date_str(found[0])
 
     # 3. 준공인가 괄호 패턴 (예: (2018.06.15.) 준공인가)
-    app_jg = re.search(r"\((\d{4}[.\-]\d{1,2}[.\-]\d{1,2})\.?\)[^\n\r]*?준공인가", text)
-    if app_jg:
+    app_jg = re.search(r"\((\d{4}[./\-]\d{1,2}[./\-]\d{1,2})\.?\)[^\n\r]*?준공인가", text)
+    if app_jg and _is_valid_approval_date(app_jg.group(1)):
         return _normalize_date_str(app_jg.group(1))
 
-    # 4. 동일 단락 내 인접 검색 (줄바꿈 허용하되 다른 날짜 헤더가 끼어들지 않은 경우)
-    app_near = re.search(r"(?:사용\s*승인일(?:자)?|준공일(?:자)?|준공인가일|사용검사일)\s*[:|]?\s*([^\n\r|]{0,25}?)\s*(\d{4}[.\-년\s]+\d{1,2}[.\-월\s]+\d{1,2}일?|\d{8})", text)
-    if app_near:
+    # 4. 동일 라인/인접 문자 검색 (다른 날짜 라벨이 끼어들지 않은 25자 이내)
+    app_near = re.search(
+        r"(?:사\s*용\s*승\s*인\s*일(?:자)?|준\s*공\s*일(?:자)?|준공인가일|사용검사일)\s*[:|]?\s*([^\n\r|]{0,25}?)\s*" + date_pat,
+        text
+    )
+    if app_near and _is_valid_approval_date(app_near.group(2)):
         return _normalize_date_str(app_near.group(2))
 
-    # 5. 폴백: 텍스트 전체에서 사용승인 키워드가 있고 날짜가 3개 이상 검출될 때 3번째 날짜
-    date_pattern = r"\b(\d{4}[.\-]\d{1,2}[.\-]\d{1,2})\b"
-    all_dates = re.findall(date_pattern, text)
-    if any(k in text for k in ["사용승인", "사용승인일", "준공일"]) and len(all_dates) >= 3:
-        return _normalize_date_str(all_dates[2])
-
+    # 주의: 문서 전체에서 무작정 3번째 날짜(all_dates[2])를 뽑으면 발급일/변동일/착공일을 오인식하므로 사용하지 않습니다.
     return None
 
 
@@ -484,24 +609,25 @@ def parse_building_register_title(text: str) -> Dict[str, Any]:
     text = re.sub(r"(\d)\s+(\d{1,2}동)", r"\1\2", text)
     text = re.sub(r"(\d+)\s*증\b", r"\1층", text)
 
-    # 1. 소재지 / 도로명주소 / 대지위치
+    # 1. 소재지 / 도로명주소 / 대지위치 (OCR 열 넘침 및 노이즈 완벽 정제)
     loc_match = re.search(r"(?:대지위치|대지\s*위치|소재지)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
     road_match = re.search(r"(?:도로명주소|도로명\s*주소)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
     jibun_match = re.search(r"(?:지번|지\s*번)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
 
-    loc_val = clean_val(loc_match.group(1)) if loc_match else ""
-    road_val = clean_val(road_match.group(1)) if road_match else ""
-    jibun_val = clean_val(jibun_match.group(1)) if jibun_match else ""
-
-    if _is_header_noise(loc_val):
-        loc_val = ""
-    if _is_header_noise(road_val):
-        road_val = ""
-    if _is_header_noise(jibun_val) or not re.search(r"\d", jibun_val):
-        jibun_val = ""
+    loc_val = _sanitize_location_str(clean_val(loc_match.group(1))) if loc_match else ""
+    road_val = _sanitize_location_str(clean_val(road_match.group(1))) if road_match else ""
+    jibun_raw = clean_val(jibun_match.group(1)) if jibun_match else ""
+    jibun_raw = re.split(r"\s{2,}", jibun_raw)[0].strip()
+    jibun_val = jibun_raw if _is_clean_jibun(jibun_raw) else ""
 
     fb_jibun, fb_road = _extract_korean_addresses_fallback(text)
-    if not loc_val and fb_jibun:
+    fb_jibun = _sanitize_location_str(fb_jibun)
+    fb_road = _sanitize_location_str(fb_road)
+
+    # OCR로 뽑은 loc_val에 지번이 빠져있고(예: '부산광역시 사상구 덕포동') fallback에 지번 포함 완전 주소가 있으면 업그레이드
+    if (not loc_val or not _addr_has_lot_or_road_number(loc_val)) and fb_jibun and _addr_has_lot_or_road_number(fb_jibun):
+        loc_val = fb_jibun
+    elif not loc_val and fb_jibun:
         loc_val = fb_jibun
     if not road_val and fb_road:
         road_val = fb_road
@@ -509,16 +635,13 @@ def parse_building_register_title(text: str) -> Dict[str, Any]:
     building_name = ""
     b_match = re.search(r"(?:건축물명칭|건축물\s*명칭|명칭)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
     if b_match:
-        cand_b = clean_val(b_match.group(1))
-        cand_b = re.sub(r"(?:호수|가구수|세대수|호명칭|호명\s*침).*$", "", cand_b).strip()
-        if cand_b and not _is_header_noise(cand_b) and len(cand_b) >= 2:
-            building_name = cand_b
+        building_name = _sanitize_building_name(clean_val(b_match.group(1)))
 
     dong_name = ""
     d_match = re.search(r"(?:동명칭및호명칭|동명칭|동\s*명칭)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
     if d_match:
-        cand_d = clean_val(d_match.group(1))
-        if not _is_header_noise(cand_d):
+        cand_d = re.split(r"\s{2,}", clean_val(d_match.group(1)))[0].strip()
+        if not _is_header_noise(cand_d) and not any(bad in cand_d for bad in ["가구", "세대", "*"]):
             dong_name = cand_d
     if not dong_name:
         d_found = re.search(r"\b(\d{3,4}동|제\s*\d{3,4}동)\b", text)
@@ -526,7 +649,7 @@ def parse_building_register_title(text: str) -> Dict[str, Any]:
             dong_name = d_found.group(1).replace(" ", "")
 
     base_addr = loc_val or road_val
-    if jibun_val and loc_val and jibun_val not in loc_val:
+    if jibun_val and loc_val and jibun_val not in loc_val and not _addr_has_lot_or_road_number(loc_val):
         base_addr = f"{loc_val} {jibun_val}".strip()
 
     title_addons = []
@@ -702,24 +825,23 @@ def parse_building_register_exclusive(text: str) -> Dict[str, Any]:
     text = re.sub(r"(\d)\s+(\d{1,2}동)", r"\1\2", text)
     text = re.sub(r"(\d+)\s*증\b", r"\1층", text)
 
-    # 1. 소재지 / 대지위치 / 도로명
+    # 1. 소재지 / 대지위치 / 도로명 (OCR 열 넘침 및 노이즈 완벽 정제)
     loc_match = re.search(r"(?:대지위치|대지\s*위치|소재지)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
     road_match = re.search(r"(?:도로명주소|도로명\s*주소)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
     jibun_match = re.search(r"(?:지번|지\s*번)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
 
-    loc_val = clean_val(loc_match.group(1)) if loc_match else ""
-    road_val = clean_val(road_match.group(1)) if road_match else ""
-    jibun_val = clean_val(jibun_match.group(1)) if jibun_match else ""
-
-    if _is_header_noise(loc_val):
-        loc_val = ""
-    if _is_header_noise(road_val):
-        road_val = ""
-    if _is_header_noise(jibun_val) or not re.search(r"\d", jibun_val):
-        jibun_val = ""
+    loc_val = _sanitize_location_str(clean_val(loc_match.group(1))) if loc_match else ""
+    road_val = _sanitize_location_str(clean_val(road_match.group(1))) if road_match else ""
+    jibun_raw = clean_val(jibun_match.group(1)) if jibun_match else ""
+    jibun_raw = re.split(r"\s{2,}", jibun_raw)[0].strip()
+    jibun_val = jibun_raw if _is_clean_jibun(jibun_raw) else ""
 
     fb_jibun, fb_road = _extract_korean_addresses_fallback(text)
-    if not loc_val and fb_jibun:
+    fb_jibun = _sanitize_location_str(fb_jibun)
+    fb_road = _sanitize_location_str(fb_road)
+    if (not loc_val or not _addr_has_lot_or_road_number(loc_val)) and fb_jibun and _addr_has_lot_or_road_number(fb_jibun):
+        loc_val = fb_jibun
+    elif not loc_val and fb_jibun:
         loc_val = fb_jibun
     if not road_val and fb_road:
         road_val = fb_road
@@ -727,18 +849,15 @@ def parse_building_register_exclusive(text: str) -> Dict[str, Any]:
     building_name = ""
     b_match = re.search(r"(?:건축물명칭|건축물\s*명칭|명칭)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
     if b_match:
-        cand_b = clean_val(b_match.group(1))
-        cand_b = re.sub(r"(?:호수|가구수|세대수|호명칭|호명\s*침).*$", "", cand_b).strip()
-        if cand_b and not _is_header_noise(cand_b) and len(cand_b) >= 2:
-            building_name = cand_b
+        building_name = _sanitize_building_name(clean_val(b_match.group(1)))
 
     dong_name = ""
     ho_name = ""
 
     d_match = re.search(r"(?:동명칭및호명칭|동명칭|동\s*명칭)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
     if d_match:
-        d_raw = clean_val(d_match.group(1))
-        if not _is_header_noise(d_raw):
+        d_raw = re.split(r"\s{2,}", clean_val(d_match.group(1)))[0].strip()
+        if not _is_header_noise(d_raw) and not any(bad in d_raw for bad in ["가구", "세대", "*"]):
             dong_part = re.search(r"(\d+동|제\s*\d+동)", d_raw)
             ho_part = re.search(r"(\d+호|제\s*\d+호)", d_raw)
             if dong_part:
@@ -1091,10 +1210,34 @@ def merge_crawled_and_document_data(crawled_data: Dict[str, Any], doc_data: Dict
             merged["approval_date"] = "공부상 미기재"
         return merged
 
-    # 1. 건축물대장 기준 100% 최우선 덮어쓰기 항목들 (공부상 법적 기재사항)
-    # 소재지, 전용면적, 공급면적, 층수, 건축물용도, 주구조, 사용승인일, 주차대수, 세대수
-    if doc_data.get("location"):
-        merged["location"] = doc_data["location"]
+    # 1. 건축물대장 기준 최우선 덮어쓰기 항목들 (공부상 법적 기재사항)
+    # 단, OCR 노이즈나 불완전 주소로 네이버의 완전한 지번 주소를 훼손하지 않도록 지능형 검증 적용!
+    raw_doc_loc = str(doc_data.get("location") or "").strip()
+    clean_doc_loc = _sanitize_location_str(raw_doc_loc)
+    crawl_loc = str(merged.get("location") or "").strip()
+
+    if clean_doc_loc:
+        doc_has_num = _addr_has_lot_or_road_number(clean_doc_loc)
+        crawl_has_num = _addr_has_lot_or_road_number(crawl_loc)
+        if doc_has_num:
+            # 건축물대장 주소가 지번/도로명 번호까지 완전하면 대장 최우선!
+            # 단, 대장 주소에 괄호(단지명 동)가 없고 크롤링 주소에 (단지명 동)이 있으면 보기 좋게 병기
+            if "(" not in clean_doc_loc and "(" in crawl_loc:
+                m_paren = re.search(r"(\([^()]{2,50}\))\s*$", crawl_loc)
+                if m_paren:
+                    clean_doc_loc = f"{clean_doc_loc} {m_paren.group(1)}"
+            merged["location"] = clean_doc_loc
+        elif not crawl_has_num:
+            merged["location"] = clean_doc_loc
+        else:
+            # 대장 OCR에서 지번 숫자가 누락된 경우(예: '부산광역시 사상구 덕포동'만 읽힘)
+            # 크롤링 주소가 같은 동/리이고 지번까지 완전하면 크롤링 완전 주소 유지 (시/도만 정식 명칭으로 보정)
+            doc_dong = re.search(r"([가-힣0-9]+(?:동|리|가))", clean_doc_loc)
+            if doc_dong and doc_dong.group(1) in crawl_loc:
+                merged["location"] = crawl_loc
+            else:
+                merged["location"] = clean_doc_loc
+
     if doc_data.get("area_exclusive"):
         merged["area_exclusive"] = doc_data["area_exclusive"]
     if doc_data.get("area_supply"):
@@ -1102,13 +1245,20 @@ def merge_crawled_and_document_data(crawled_data: Dict[str, Any], doc_data: Dict
     elif doc_data.get("area_exclusive") and not merged.get("area_supply"):
         merged["area_supply"] = doc_data["area_exclusive"]
 
-    # 층수: 대장의 해당층/총층이 온전하면 대장 우선, 대장에 해당층만 있으면 크롤링 총층과 결합
+    # 층수: 표제부 총층('총 36층')이 네이버 해당층('25층 / 36층')을 망가뜨리지 않도록 정밀 결합
     if doc_data.get("floor_info"):
         d_fl = str(doc_data["floor_info"]).strip()
+        c_fl = str(merged.get("floor_info") or "").strip()
         if "/" in d_fl:
             merged["floor_info"] = d_fl
-        elif merged.get("floor_info") and "/" in str(merged["floor_info"]):
-            tot_fl = str(merged["floor_info"]).split("/")[-1].strip()
+        elif d_fl.startswith("총 ") and c_fl and "/" in c_fl:
+            # 표제부 총층 + 네이버 해당층 결합 (예: '25층' + '36층' -> '25층 / 36층')
+            curr_fl = c_fl.split("/")[0].strip()
+            max_fl_m = re.search(r"(\d+층)", d_fl)
+            tot_fl = max_fl_m.group(1) if max_fl_m else c_fl.split("/")[-1].strip()
+            merged["floor_info"] = f"{curr_fl} / {tot_fl}"
+        elif c_fl and "/" in c_fl:
+            tot_fl = c_fl.split("/")[-1].strip()
             merged["floor_info"] = f"{d_fl} / {tot_fl}"
         else:
             merged["floor_info"] = d_fl
@@ -1117,8 +1267,12 @@ def merge_crawled_and_document_data(crawled_data: Dict[str, Any], doc_data: Dict
         merged["building_use"] = doc_data["building_use"]
     if doc_data.get("structure"):
         merged["structure"] = doc_data["structure"]
-    if doc_data.get("approval_date"):
-        merged["approval_date"] = doc_data["approval_date"]
+
+    # 사용승인일: 건축물대장에서 유효한 사용승인일이 실제 추출된 경우에만 대장 최우선 덮어쓰기,
+    # 그렇지 않으면 네이버 크롤링 사용승인일을 그대로 보존 (기본 예시값으로 덮어쓰기 금지)
+    doc_app = str(doc_data.get("approval_date") or "").strip()
+    if doc_app and doc_app not in ["-", "미상", "확인불가", "공부상 미기재"] and _is_valid_approval_date(doc_app):
+        merged["approval_date"] = doc_app
 
     # 세대수: 건축물대장에 해당면적 세대수 또는 총세대수가 있으면 대장 우선!
     if doc_data.get("households"):
@@ -1137,6 +1291,15 @@ def merge_crawled_and_document_data(crawled_data: Dict[str, Any], doc_data: Dict
     # 사용승인일 미기재 안전 보정
     if not merged.get("approval_date") or str(merged.get("approval_date")).strip() in ["-", "미상"]:
         merged["approval_date"] = "공부상 미기재"
+
+    # 거래가격 및 거래형태는 건축물대장에 없으므로 네이버 크롤링 원본 100% 보존
+    if crawled_data:
+        if crawled_data.get("price_text"):
+            merged["price_text"] = crawled_data["price_text"]
+        if crawled_data.get("thumb_price_text"):
+            merged["thumb_price_text"] = crawled_data["thumb_price_text"]
+        if crawled_data.get("trade_type"):
+            merged["trade_type"] = crawled_data["trade_type"]
 
     # 동/호수 및 메인 타이틀 정밀 보정
     if doc_data.get("dong_name"):

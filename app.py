@@ -4526,7 +4526,13 @@ def render_tab_apt_ad():
                 key="crawl_with_bldg_doc_pdf"
             )
 
-            if btn_do_crawl:
+            # 매물번호가 입력된 상태에서 PDF를 올리거나 변경한 경우에도 자동으로 크롤링+대장 병합 즉시 실행
+            crawl_fuse_sig = ""
+            if input_article_val.strip() and up_crawl_bldg_doc:
+                crawl_fuse_sig = f"{input_article_val.strip()}|" + "-".join([f"{f.name}_{f.size}" for f in up_crawl_bldg_doc])
+            auto_fuse_now = bool(crawl_fuse_sig and st.session_state.get("last_crawl_fuse_sig") != crawl_fuse_sig)
+
+            if btn_do_crawl or auto_fuse_now:
                 if input_article_val.strip():
                     with st.spinner("네이버 부동산 매물 정보 실시간 조회 중..."):
                         is_ok, msg, c_data = crawl_naver_article(input_article_val.strip())
@@ -4554,10 +4560,14 @@ def render_tab_apt_ad():
                                             extra_note = " 🏛️ [건축물대장 최우선 병합 완료: 소재지·면적·층수·주차·세대수·준공일 등 법적 기재사항 100% 대장 기준 반영]"
                                     except Exception as doc_err:
                                         extra_note = f" (※ 건축물대장 분석 알림: {doc_err})"
+                            if crawl_fuse_sig:
+                                st.session_state["last_crawl_fuse_sig"] = crawl_fuse_sig
 
                             maint_note = "" if applied_data.get("maintenance_fee") else " (※ 네이버 보안 정책상 관리비 금액만 암호화 분리되어 있어 부과기준만 먼저 채워졌습니다. 아래 '05. 월 관리비' 칸에 금액만 입력해 주세요!)"
                             queue_state_update("apply_apt", data=applied_data, clean_previous=True, success_msg=f"🎉 {msg}{extra_note} 16대 점검항목과 썸네일에 즉시 자동 반영되었습니다.{maint_note}", target_tab="📝 ③ 아파트 중개대상물 표시")
                         else:
+                            if crawl_fuse_sig:
+                                st.session_state["last_crawl_fuse_sig"] = crawl_fuse_sig
                             st.error(f"⚠️ {msg}")
                 else:
                     st.warning("매물 번호 또는 매물 링크 URL을 입력해주세요.")
@@ -4673,7 +4683,51 @@ def render_tab_apt_ad():
 
                             st.session_state["last_smart_upload_sig"] = upload_sig
                             if doc_parsed_result:
-                                queue_state_update("apply_apt", data=doc_parsed_result, clean_previous=False, success_msg=f"🎉 [{doc_parsed_type}] 분석 완료! 16대 점검항목과 썸네일에 1초 만에 즉시 반영되었습니다.", target_tab="📝 ③ 아파트 중개대상물 표시")
+                                # 상단 네이버 매물번호 칸에 번호가 입력되어 있으면, 자동으로 크롤링+건축물대장 스마트 융합 실행
+                                # (예시값 6억 2,000만 원 / 2023년 07월 28일 잔존 및 OCR 주소 덮어쓰기 원천 방지)
+                                pending_art_no = str(st.session_state.get("input_naver_article_no", "") or "").strip()
+                                final_doc_payload = doc_parsed_result
+                                final_clean_prev = False
+                                final_msg = f"🎉 [{doc_parsed_type}] 분석 완료! 16대 점검항목과 썸네일에 1초 만에 즉시 반영되었습니다."
+
+                                if pending_art_no and extract_article_number(pending_art_no):
+                                    with st.spinner("입력된 네이버 매물번호 정보와 건축물대장 스마트 융합 중..."):
+                                        c_ok, c_msg, c_data = crawl_naver_article(pending_art_no)
+                                        if c_ok and c_data:
+                                            final_doc_payload = merge_crawled_and_document_data(c_data, doc_parsed_result)
+                                            final_clean_prev = True
+                                            final_msg = f"🎉 {c_msg} + 🏛️ [{doc_parsed_type}] 스마트 융합 완료! (매매가격·방향은 네이버 기준, 공부상 법적 항목은 대장 우선 반영)"
+                                        else:
+                                            # 크롤링 실패 시에도 기본 예시값이 남지 않도록 체크
+                                            if (
+                                                st.session_state.get("ad_price_text") == DEFAULT_SPEC.get("price_text")
+                                                and st.session_state.get("ad_approval_date") == DEFAULT_SPEC.get("approval_date")
+                                            ):
+                                                final_clean_prev = True
+                                else:
+                                    # 매물번호 없이 PDF만 올린 경우:
+                                    # 1) 화면이 아직 기본 예시(6억 2,000만 원 / 2023년 07월 28일) 상태면 예시값 초기화
+                                    is_still_default_demo = (
+                                        st.session_state.get("ad_price_text") == DEFAULT_SPEC.get("price_text")
+                                        and st.session_state.get("ad_approval_date") == DEFAULT_SPEC.get("approval_date")
+                                    )
+                                    if is_still_default_demo:
+                                        final_clean_prev = True
+                                    else:
+                                        # 2) 이미 크롤링된 실제 매물이 화면에 있다면 기존 매물과 안전 병합(주소/가격/사용승인일 보호)
+                                        cur_snap = {
+                                            "location": st.session_state.get("ad_location", ""),
+                                            "price_text": st.session_state.get("ad_price_text", ""),
+                                            "trade_type": st.session_state.get("ad_trade_type", ""),
+                                            "floor_info": st.session_state.get("ad_floor_info", ""),
+                                            "approval_date": st.session_state.get("ad_approval_date", ""),
+                                            "parking": st.session_state.get("ad_parking", ""),
+                                            "households": st.session_state.get("ad_households", ""),
+                                        }
+                                        final_doc_payload = merge_crawled_and_document_data(cur_snap, doc_parsed_result)
+                                        final_clean_prev = False
+
+                                queue_state_update("apply_apt", data=final_doc_payload, clean_previous=final_clean_prev, success_msg=final_msg, target_tab="📝 ③ 아파트 중개대상물 표시")
                             else:
                                 st.error("⚠️ 업로드하신 PDF 서류에서 텍스트를 읽어오지 못했습니다. 정부24/세움터의 위변조 방지 보안 인쇄(DRM) 전자문서이거나 스캔 이미지일 가능성이 높습니다. 정부24 열람 화면에서 마우스로 텍스트를 복사(Ctrl+C)하여 세 번째 [📋 서류 텍스트 직접 붙여넣기] 탭에 넣어주시면 0.1초 만에 완벽하게 분석됩니다!")
                     except Exception as e:
@@ -4726,7 +4780,36 @@ def render_tab_apt_ad():
 
                             st.session_state["last_split_upload_sig"] = split_sig
                             if doc_parsed_res_sp:
-                                queue_state_update("apply_apt", data=doc_parsed_res_sp, clean_previous=False, success_msg=f"🎉 [{doc_type_sp}] 분석 완료! 16대 점검항목과 썸네일에 즉시 자동 반영되었습니다.", target_tab="📝 ③ 아파트 중개대상물 표시")
+                                pending_art_sp = str(st.session_state.get("input_naver_article_no", "") or "").strip()
+                                final_sp_payload = doc_parsed_res_sp
+                                final_sp_clean = False
+                                final_sp_msg = f"🎉 [{doc_type_sp}] 분석 완료! 16대 점검항목과 썸네일에 즉시 자동 반영되었습니다."
+
+                                if pending_art_sp and extract_article_number(pending_art_sp):
+                                    with st.spinner("입력된 네이버 매물번호 정보와 건축물대장 스마트 융합 중..."):
+                                        c_ok, c_msg, c_data = crawl_naver_article(pending_art_sp)
+                                        if c_ok and c_data:
+                                            final_sp_payload = merge_crawled_and_document_data(c_data, doc_parsed_res_sp)
+                                            final_sp_clean = True
+                                            final_sp_msg = f"🎉 {c_msg} + 🏛️ [{doc_type_sp}] 스마트 융합 완료!"
+                                elif (
+                                    st.session_state.get("ad_price_text") == DEFAULT_SPEC.get("price_text")
+                                    and st.session_state.get("ad_approval_date") == DEFAULT_SPEC.get("approval_date")
+                                ):
+                                    final_sp_clean = True
+                                else:
+                                    cur_snap_sp = {
+                                        "location": st.session_state.get("ad_location", ""),
+                                        "price_text": st.session_state.get("ad_price_text", ""),
+                                        "trade_type": st.session_state.get("ad_trade_type", ""),
+                                        "floor_info": st.session_state.get("ad_floor_info", ""),
+                                        "approval_date": st.session_state.get("ad_approval_date", ""),
+                                        "parking": st.session_state.get("ad_parking", ""),
+                                        "households": st.session_state.get("ad_households", ""),
+                                    }
+                                    final_sp_payload = merge_crawled_and_document_data(cur_snap_sp, doc_parsed_res_sp)
+
+                                queue_state_update("apply_apt", data=final_sp_payload, clean_previous=final_sp_clean, success_msg=final_sp_msg, target_tab="📝 ③ 아파트 중개대상물 표시")
                             else:
                                 st.error("⚠️ 분리 업로드된 PDF 파일에서 텍스트를 감지하지 못했습니다. 보안(DRM) 문서인 경우 세 번째 [📋 서류 텍스트 직접 붙여넣기] 탭을 이용해주세요!")
                     except Exception as e:
