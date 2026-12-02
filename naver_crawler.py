@@ -696,10 +696,28 @@ def get_naver_proxy_config() -> Tuple[Optional[str], str]:
 
 DIR_MAP = {
     'EE': '동향', 'WW': '서향', 'SS': '남향', 'NN': '북향',
-    'SE': '남동향', 'SW': '남서향', 'NE': '북동향', 'NW': '북서향'
+    'E': '동향', 'W': '서향', 'S': '남향', 'N': '북향',
+    'SE': '남동향', 'ES': '남동향',
+    'SW': '남서향', 'WS': '남서향',
+    'NE': '북동향', 'EN': '북동향',
+    'NW': '북서향', 'WN': '북서향',
 }
 ENTRANCE_MAP = {'10': '복도식', '20': '복합식', '30': '계단식'}
 HEAT_MAP = {'HT001': '개별난방', 'HT002': '지역난방', 'HT003': '중앙난방'}
+
+
+def normalize_direction_kr(raw_dir: str) -> str:
+    """네이버 방향 영문 코드(ES, WS, EN, WN, SE, SW, NE, NW, EE, WW, SS, NN 등)를 한글 방향(남동향 등)으로 완벽 변환합니다."""
+    if not raw_dir:
+        return ""
+    s = str(raw_dir).strip()
+    m = re.match(r"^(ES|WS|EN|WN|SE|SW|NE|NW|EE|WW|SS|NN|E|W|S|N)(?=\s|\(|$)", s, re.IGNORECASE)
+    if m:
+        code = m.group(1).upper()
+        kr = DIR_MAP.get(code, code)
+        rest = s[m.end():].strip()
+        return f"{kr} {rest}".strip() if rest else kr
+    return s
 
 
 def parse_naver_next_hydration(html: str) -> Dict[str, Any]:
@@ -963,7 +981,13 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
             if p_res.status_code == 200:
                 p_json = p_res.json()
                 if p_json.get("success") and p_json.get("data"):
-                    return True, p_json.get("message", f"네이버 매물 [{article_no}] 크롤링 성공 (아이비 서버 경유)"), p_json.get("data")
+                    p_data = p_json.get("data")
+                    # 아이비 프록시 응답의 영문 방향 코드(ES/WS/EN/WN 등) 한글 자동 보정
+                    if p_data.get("direction"):
+                        p_data["direction"] = normalize_direction_kr(p_data["direction"])
+                    if p_data.get("spec_line5"):
+                        p_data["spec_line5"] = normalize_direction_kr(p_data["spec_line5"])
+                    return True, p_json.get("message", f"네이버 매물 [{article_no}] 크롤링 성공 (아이비 서버 경유)"), p_data
                 elif p_json.get("message"):
                     proxy_fail_reason = p_json.get("message")
             elif p_res.status_code == 403:

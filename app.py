@@ -88,7 +88,8 @@ from naver_crawler import (
     parse_naver_clipboard_text,
     extract_article_number,
     format_thumb_price,
-    extract_maintenance_fee_and_detail
+    extract_maintenance_fee_and_detail,
+    normalize_direction_kr
 )
 try:
     from storage_manager import (
@@ -2296,7 +2297,7 @@ def apply_crawled_or_doc_data(data: dict, clean_previous: bool = True):
 
     if data.get("trade_type"): safe_set_session_state("ad_trade_type", str(data["trade_type"]))
     if data.get("price_text"): safe_set_session_state("ad_price_text", str(data["price_text"]))
-    if data.get("direction"): safe_set_session_state("ad_direction", str(data["direction"]))
+    if data.get("direction"): safe_set_session_state("ad_direction", normalize_direction_kr(str(data["direction"])))
     if data.get("entrance_type"): safe_set_session_state("ad_entrance_type", str(data["entrance_type"]))
     if data.get("heating"): safe_set_session_state("ad_heating", str(data["heating"]))
     if data.get("move_in_date"): safe_set_session_state("ad_move_in_date", str(data["move_in_date"]))
@@ -2331,8 +2332,8 @@ def apply_crawled_or_doc_data(data: dict, clean_previous: bool = True):
     elif data.get("room_bath"): safe_set_session_state("spec_line3", str(data["room_bath"]))
     if data.get("spec_line4"): safe_set_session_state("spec_line4", str(data["spec_line4"]))
     elif data.get("move_in_date"): safe_set_session_state("spec_line4", str(data["move_in_date"]))
-    if data.get("spec_line5"): safe_set_session_state("spec_line5", str(data["spec_line5"]))
-    elif data.get("direction"): safe_set_session_state("spec_line5", str(data["direction"]))
+    if data.get("spec_line5"): safe_set_session_state("spec_line5", normalize_direction_kr(str(data["spec_line5"])))
+    elif data.get("direction"): safe_set_session_state("spec_line5", normalize_direction_kr(str(data["direction"])))
 
 def apply_commercial_crawled_or_doc_data(data: dict):
     """크롤링 데이터 또는 공적서류 분석 데이터를 상가 18대 점검항목 및 상가 썸네일 세션에 일괄 주입합니다."""
@@ -2380,7 +2381,7 @@ def apply_commercial_crawled_or_doc_data(data: dict):
     if data.get("premium_fee"):
         safe_set_session_state("comm_ad_premium_fee", str(data["premium_fee"]))
     if data.get("direction"):
-        d_val = str(data["direction"])
+        d_val = normalize_direction_kr(str(data["direction"]))
         if "출입구" not in d_val:
             d_val = re.sub(r"\s*\(.*?\)", "", d_val).strip() + " (주된 출입구 기준)"
         safe_set_session_state("comm_ad_direction", d_val)
