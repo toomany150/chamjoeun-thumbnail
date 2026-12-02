@@ -443,6 +443,32 @@ def render_blog_html_action_bar(table_html: str, filename_base: str, key_prefix:
     """, unsafe_allow_html=True)
 
 
+def _normalize_image_to_png_data_uri(raw_bytes: bytes, max_width: int = 2000):
+    """
+    업로드된 이미지(JPG/WEBP/GIF/PNG)를 네이버 블로그 클립보드(image/png)에 100% 호환되는
+    표준 PNG 바이트 및 data:image/png;base64 URI로 변환합니다. (EXIF 회전 보정 포함)
+    """
+    from PIL import Image, ImageOps
+    try:
+        im = Image.open(io.BytesIO(raw_bytes))
+        im = ImageOps.exif_transpose(im)
+        w, h = im.size
+        if w > max_width:
+            ratio = max_width / float(w)
+            im = im.resize((max_width, int(h * ratio)), Image.LANCZOS)
+            w, h = im.size
+        if im.mode not in ("RGB", "RGBA"):
+            im = im.convert("RGBA" if "A" in im.getbands() else "RGB")
+        buf = io.BytesIO()
+        im.save(buf, format="PNG", optimize=True)
+        png_bytes = buf.getvalue()
+        b64 = base64.b64encode(png_bytes).decode("ascii")
+        return f"data:image/png;base64,{b64}", png_bytes, w, h
+    except Exception:
+        b64 = base64.b64encode(raw_bytes).decode("ascii")
+        return f"data:image/png;base64,{b64}", raw_bytes, 1080, 1080
+
+
 def build_standalone_image_html_bytes(
     data_uri: str,
     title: str = "매물 이미지",
@@ -452,9 +478,10 @@ def build_standalone_image_html_bytes(
     alt_text: str = "매물 이미지"
 ) -> bytes:
     """
-    [이미지 ➔ HTML 변환기 전용] 중개대상물표(.html)와 동일한 상단 파란색
-    '📋 이 표(이미지) 전체 복사하기 (클릭 후 블로그에 Ctrl+V)' 버튼이 내장된
-    독립 실행형 완성 .html 파일 바이트를 생성합니다.
+    [이미지 ➔ HTML 변환기 전용] 네이버 블로그 스마트에디터 ONE 정책에 완벽 호환되는
+    순수 이미지(image/png) 클립보드 복사 버튼이 내장된 완성형 .html 파일을 생성합니다.
+    (※ text/html에 Base64 data: URI 이미지를 함께 실으면 네이버가 '허용되지 않는 형식의 이미지'로
+     차단하므로, 반드시 순수 image/png 바이너리만 클립보드에 기록합니다.)
     """
     inner_img_html = (
         f'<div style="text-align: {align_val}; margin: 0; padding: 0;">'
@@ -486,13 +513,19 @@ def build_standalone_image_html_bytes(
     box-shadow: 0 4px 12px rgba(37,99,235,0.12);
     text-align: center;
   }}
+  .btn-row {{
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }}
   .copy-btn {{
-    display: inline-block;
-    width: 100%;
-    padding: 15px 24px;
+    flex: 2;
+    min-width: 240px;
+    padding: 15px 20px;
     background-color: #2563EB;
     color: #FFFFFF;
-    font-size: 17px;
+    font-size: 16.5px;
     font-weight: 800;
     border: none;
     border-radius: 8px;
@@ -503,6 +536,39 @@ def build_standalone_image_html_bytes(
   .copy-btn:hover {{
     background-color: #1D4ED8;
   }}
+  .dl-btn {{
+    flex: 1;
+    min-width: 180px;
+    padding: 15px 16px;
+    background-color: #0F172A;
+    color: #FFFFFF;
+    font-size: 15px;
+    font-weight: 700;
+    border: none;
+    border-radius: 8px;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    cursor: pointer;
+  }}
+  .dl-btn:hover {{
+    background-color: #1E293B;
+  }}
+  .local-tip {{
+    display: none;
+    margin-top: 12px;
+    padding: 12px 14px;
+    background: #FFFBEB;
+    border: 1.5px solid #F59E0B;
+    border-radius: 8px;
+    color: #92400E;
+    font-size: 13.5px;
+    font-weight: 600;
+    line-height: 1.55;
+    text-align: left;
+  }}
   .table-wrap {{
     max-width: 780px;
     margin: 0 auto;
@@ -511,6 +577,12 @@ def build_standalone_image_html_bytes(
     border-radius: 10px;
     box-shadow: 0 4px 16px rgba(15,23,42,0.06);
     text-align: {align_val};
+    transition: box-shadow 0.25s, border-color 0.25s;
+    border: 2px solid transparent;
+  }}
+  .table-wrap.highlight {{
+    border-color: #2563EB;
+    box-shadow: 0 0 0 4px rgba(37,99,235,0.22);
   }}
   .table-wrap img {{
     max-width: 100%;
@@ -521,31 +593,41 @@ def build_standalone_image_html_bytes(
 <body>
 <div class="guide-box">
   <div style="font-size: 15px; font-weight: 700; color: #1E293B; margin-bottom: 10px;">
-    💡 아래 파란색 버튼을 누르신 뒤, <b>네이버 블로그 글쓰기 창에서 붙여넣기(Ctrl+V)</b> 하시면 표(이미지) 디자인 그대로 들어갑니다!
+    💡 아래 파란색 버튼을 누르신 뒤, <b>네이버 블로그 글쓰기 창에서 붙여넣기(Ctrl+V)</b> 하시면 이미지가 바로 올라갑니다!
   </div>
-  <button id="copyTableBtn" class="copy-btn" onclick="copyRenderedTable()">
-    📋 이 표(이미지) 전체 복사하기 (클릭 후 블로그에 Ctrl+V)
-  </button>
+  <div class="btn-row">
+    <button id="copyTableBtn" class="copy-btn" onclick="copyRenderedTable()">
+      📋 이 이미지 전체 복사하기 (클릭 후 블로그에 Ctrl+V)
+    </button>
+    <a class="dl-btn" href="{data_uri}" download="{title}.png">
+      💾 PNG 이미지 저장
+    </a>
+  </div>
+  <div id="localFileTip" class="local-tip">
+    ⚠️ <b>PC 로컬 파일(file://) 크롬 보안 정책 안내:</b><br/>
+    크롬 브라우저 보안 정책상 내 컴퓨터에 저장된 <code>.html</code> 파일에서는 버튼 자동 이미지 복사가 차단됩니다.<br/>
+    👉 <b>해결 방법 ①:</b> 아래 이미지 위에서 <b>마우스 오른쪽 클릭 ➔ [이미지 복사]</b> 후 네이버 블로그에서 <b>Ctrl+V</b> 하시면 경고창 없이 100% 바로 올라갑니다!<br/>
+    👉 <b>해결 방법 ②:</b> 웹 프로그램(<code>chamjoeun-thumb.streamlit.app</code>) 화면의 파란색 복사 버튼은 <b>1클릭으로 바로 복사</b>됩니다.
+  </div>
 </div>
 <div id="blogTableTarget" class="table-wrap">
 {inner_img_html}
 </div>
 <script>
 var cachedPngBlob = null;
-function dataUriToBlob(uri) {{
+function dataUriToPngBlob(uri) {{
   var parts = uri.split(',');
-  var mime = (parts[0].match(/:(.*?);/) || [null, 'image/png'])[1];
   var bin = atob(parts[1]);
   var arr = new Uint8Array(bin.length);
   for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-  return new Blob([arr], {{ type: mime }});
+  return new Blob([arr], {{ type: 'image/png' }});
 }}
 function preparePngBlob() {{
   var img = document.getElementById('blogTargetImg');
   if (!img) return;
   try {{
     if (img.src.indexOf('data:image/png') === 0) {{
-      cachedPngBlob = dataUriToBlob(img.src);
+      cachedPngBlob = dataUriToPngBlob(img.src);
       return;
     }}
     if (img.complete && img.naturalWidth > 0) {{
@@ -558,56 +640,46 @@ function preparePngBlob() {{
   }} catch (e) {{}}
 }}
 window.addEventListener('load', preparePngBlob);
-setTimeout(preparePngBlob, 200);
+setTimeout(preparePngBlob, 100);
 
 function showSuccess() {{
   var btn = document.getElementById('copyTableBtn');
-  btn.innerText = '✅ 복사 완료! 이제 네이버 블로그 글쓰기 창에서 Ctrl+V를 누르세요!';
+  btn.innerText = '✅ 이미지 복사 완료! 이제 네이버 블로그 글쓰기 창에서 Ctrl+V를 누르세요!';
   btn.style.backgroundColor = '#10B981';
   setTimeout(function() {{
-    btn.innerText = '📋 이 표(이미지) 전체 복사하기 (클릭 후 블로그에 Ctrl+V)';
+    btn.innerText = '📋 이 이미지 전체 복사하기 (클릭 후 블로그에 Ctrl+V)';
     btn.style.backgroundColor = '#2563EB';
   }}, 3500);
 }}
 
-function fallbackExecCopy() {{
-  var target = document.getElementById('blogTableTarget');
-  try {{
-    var range = document.createRange();
-    range.selectNodeContents(target);
-    var sel = window.getSelection();
-    sel.removeAllRanges();
-    sel.addRange(range);
-    var ok = document.execCommand('copy');
-    sel.removeAllRanges();
-    if (ok) {{
-      showSuccess();
-      return true;
-    }}
-  }} catch (e) {{}}
-  return false;
+function showLocalRightClickGuide() {{
+  var tip = document.getElementById('localFileTip');
+  var wrap = document.getElementById('blogTableTarget');
+  if (tip) tip.style.display = 'block';
+  if (wrap) {{
+    wrap.classList.add('highlight');
+    wrap.scrollIntoView({{ behavior: 'smooth', block: 'center' }});
+  }}
 }}
 
 function copyRenderedTable() {{
-  var target = document.getElementById('blogTableTarget');
+  var img = document.getElementById('blogTargetImg');
+  if (!cachedPngBlob && img && img.src.indexOf('data:image/png') === 0) {{
+    try {{ cachedPngBlob = dataUriToPngBlob(img.src); }} catch (e) {{}}
+  }}
+  // 네이버 블로그 SmartEditor ONE은 text/html 내 Base64 이미지를 차단하므로
+  // 반드시 순수 image/png 바이너리만 클립보드에 기록해야 경고 없이 정상 업로드됩니다.
   if (navigator.clipboard && window.ClipboardItem && cachedPngBlob) {{
     try {{
-      var htmlBlob = new Blob([target.innerHTML], {{ type: 'text/html' }});
-      navigator.clipboard.write([new ClipboardItem({{ 'image/png': cachedPngBlob, 'text/html': htmlBlob }})]).then(function() {{
+      navigator.clipboard.write([new ClipboardItem({{ 'image/png': cachedPngBlob }})]).then(function() {{
         showSuccess();
       }}).catch(function() {{
-        navigator.clipboard.write([new ClipboardItem({{ 'image/png': cachedPngBlob }})]).then(function() {{
-          showSuccess();
-        }}).catch(function() {{
-          if (!fallbackExecCopy()) alert('아래 이미지를 마우스 우클릭 → [이미지 복사] 해주세요.');
-        }});
+        showLocalRightClickGuide();
       }});
       return;
     }} catch (e) {{}}
   }}
-  if (!fallbackExecCopy()) {{
-    alert('아래 이미지를 마우스 우클릭 → [이미지 복사] 또는 드래그 복사(Ctrl+C)해주세요.');
-  }}
+  showLocalRightClickGuide();
 }}
 </script>
 </body>
@@ -624,13 +696,14 @@ def render_image_copy_guide_box(
     compact: bool = False
 ):
     """
-    Streamlit 화면 안에 [이 표(이미지) 전체 복사하기] 파란색 안내 박스를 직접 렌더링합니다.
+    Streamlit 화면 안에 [이 이미지 전체 복사하기] 파란색 안내 박스를 직접 렌더링합니다.
+    (순수 image/png 바이너리만 클립보드에 기록하여 네이버 블로그 '허용되지 않는 형식의 이미지' 차단을 원천 해결)
     """
     pad_box = "12px 16px" if compact else "16px 20px"
     font_guide = "13px" if compact else "14.5px"
     font_btn = "14px" if compact else "16px"
     pad_btn = "11px 16px" if compact else "14px 22px"
-    iframe_h = 118 if compact else 142
+    iframe_h = 128 if compact else 152
 
     inner_img_html = (
         f'<div style="text-align: {align_val}; margin: 0; padding: 0;">'
@@ -685,10 +758,10 @@ def render_image_copy_guide_box(
 <body>
 <div class="guide-box">
   <div style="font-size: {font_guide}; font-weight: 700; color: #1E293B; margin-bottom: 10px; line-height: 1.4;">
-    💡 아래 파란색 버튼을 누르신 뒤, <b>네이버 블로그 글쓰기 창에서 붙여넣기(Ctrl+V)</b> 하시면 표(이미지) 디자인 그대로 들어갑니다!
+    💡 아래 파란색 버튼을 누르신 뒤, <b>네이버 블로그 글쓰기 창에서 붙여넣기(Ctrl+V)</b> 하시면 경고 없이 이미지가 바로 올라갑니다!
   </div>
   <button id="copyTableBtn" class="copy-btn" onclick="copyRenderedTable()">
-    📋 이 표(이미지) 전체 복사하기 (클릭 후 블로그에 Ctrl+V)
+    📋 이 이미지 전체 복사하기 (클릭 후 블로그에 Ctrl+V)
   </button>
 </div>
 <div id="blogTableTarget" class="offscreen-target">
@@ -696,20 +769,19 @@ def render_image_copy_guide_box(
 </div>
 <script>
 var cachedPngBlob = null;
-function dataUriToBlob(uri) {{
+function dataUriToPngBlob(uri) {{
   var parts = uri.split(',');
-  var mime = (parts[0].match(/:(.*?);/) || [null, 'image/png'])[1];
   var bin = atob(parts[1]);
   var arr = new Uint8Array(bin.length);
   for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-  return new Blob([arr], {{ type: mime }});
+  return new Blob([arr], {{ type: 'image/png' }});
 }}
 function preparePngBlob() {{
   var img = document.getElementById('blogTargetImg');
   if (!img) return;
   try {{
     if (img.src.indexOf('data:image/png') === 0) {{
-      cachedPngBlob = dataUriToBlob(img.src);
+      cachedPngBlob = dataUriToPngBlob(img.src);
       return;
     }}
     if (img.complete && img.naturalWidth > 0) {{
@@ -722,56 +794,36 @@ function preparePngBlob() {{
   }} catch (e) {{}}
 }}
 window.addEventListener('load', preparePngBlob);
-setTimeout(preparePngBlob, 200);
+setTimeout(preparePngBlob, 100);
 
 function showSuccess() {{
   var btn = document.getElementById('copyTableBtn');
-  btn.innerText = '✅ 복사 완료! 이제 네이버 블로그 글쓰기 창에서 Ctrl+V를 누르세요!';
+  btn.innerText = '✅ 이미지 복사 완료! 이제 네이버 블로그 글쓰기 창에서 Ctrl+V를 누르세요!';
   btn.style.backgroundColor = '#10B981';
   setTimeout(function() {{
-    btn.innerText = '📋 이 표(이미지) 전체 복사하기 (클릭 후 블로그에 Ctrl+V)';
+    btn.innerText = '📋 이 이미지 전체 복사하기 (클릭 후 블로그에 Ctrl+V)';
     btn.style.backgroundColor = '#2563EB';
   }}, 3500);
 }}
 
-function fallbackExecCopy() {{
-  var target = document.getElementById('blogTableTarget');
-  try {{
-    var range = document.createRange();
-    range.selectNodeContents(target);
-    var sel = window.getSelection();
-    sel.removeAllRanges();
-    sel.addRange(range);
-    var ok = document.execCommand('copy');
-    sel.removeAllRanges();
-    if (ok) {{
-      showSuccess();
-      return true;
-    }}
-  }} catch (e) {{}}
-  return false;
-}}
-
 function copyRenderedTable() {{
-  var target = document.getElementById('blogTableTarget');
+  var img = document.getElementById('blogTargetImg');
+  if (!cachedPngBlob && img && img.src.indexOf('data:image/png') === 0) {{
+    try {{ cachedPngBlob = dataUriToPngBlob(img.src); }} catch (e) {{}}
+  }}
+  // 네이버 블로그는 Base64 HTML(text/html) 붙여넣기를 보안상 차단하므로
+  // 순수 image/png 바이너리만 클립보드에 복사합니다.
   if (navigator.clipboard && window.ClipboardItem && cachedPngBlob) {{
     try {{
-      var htmlBlob = new Blob([target.innerHTML], {{ type: 'text/html' }});
-      navigator.clipboard.write([new ClipboardItem({{ 'image/png': cachedPngBlob, 'text/html': htmlBlob }})]).then(function() {{
+      navigator.clipboard.write([new ClipboardItem({{ 'image/png': cachedPngBlob }})]).then(function() {{
         showSuccess();
       }}).catch(function() {{
-        navigator.clipboard.write([new ClipboardItem({{ 'image/png': cachedPngBlob }})]).then(function() {{
-          showSuccess();
-        }}).catch(function() {{
-          if (!fallbackExecCopy()) alert('아래 이미지를 마우스 우클릭 → [이미지 복사] 해주세요.');
-        }});
+        alert('브라우저 클립보드 권한이 차단되었습니다. 아래 미리보기 이미지 위에서 마우스 우클릭 → [이미지 복사] 후 블로그에 Ctrl+V 해주세요.');
       }});
       return;
     }} catch (e) {{}}
   }}
-  if (!fallbackExecCopy()) {{
-    alert('아래 이미지를 마우스 우클릭 → [이미지 복사] 또는 HTML 다운로드 후 열어 복사해주세요.');
-  }}
+  alert('아래 미리보기 이미지 위에서 마우스 우클릭 → [이미지 복사] 후 블로그에 Ctrl+V 해주세요.');
 }}
 </script>
 </body>
@@ -814,17 +866,8 @@ def render_image_to_html_converter(prop_type: str, key_prefix: str, item_no: str
     if uploaded_file is not None:
         try:
             img_bytes = uploaded_file.getvalue()
-            file_ext = uploaded_file.name.split(".")[-1].lower()
-            mime_type = "image/png"
-            if file_ext in ["jpg", "jpeg"]:
-                mime_type = "image/jpeg"
-            elif file_ext == "webp":
-                mime_type = "image/webp"
-            elif file_ext == "gif":
-                mime_type = "image/gif"
-
-            b64_img = base64.b64encode(img_bytes).decode("ascii")
-            data_uri = f"data:{mime_type};base64,{b64_img}"
+            # 네이버 블로그 클립보드(image/png) 100% 호환 표준 PNG로 자동 정규화
+            data_uri, norm_png_bytes, _, _ = _normalize_image_to_png_data_uri(img_bytes)
 
             # 블로그 본문 삽입용 반응형 HTML 스니펫
             html_snippet = f'''<div style="text-align: center; margin: 20px 0; padding: 10px 0;">
@@ -6216,19 +6259,8 @@ def render_tab_image_to_html():
     if uploaded_img is not None:
         try:
             raw_bytes = uploaded_img.getvalue()
-            f_ext = uploaded_img.name.split(".")[-1].lower()
-            mime_map = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp", "gif": "image/gif", "png": "image/png"}
-            mime_type = mime_map.get(f_ext, "image/png")
-
-            # PIL 검증 및 해상도 확인
-            try:
-                pil_img = Image.open(io.BytesIO(raw_bytes))
-                img_w, img_h = pil_img.size
-            except Exception:
-                img_w, img_h = 1080, 1080
-
-            b64_str = base64.b64encode(raw_bytes).decode("ascii")
-            data_uri = f"data:{mime_type};base64,{b64_str}"
+            # 네이버 블로그 클립보드(image/png) 100% 호환 표준 PNG로 자동 정규화 (EXIF 회전 보정 포함)
+            data_uri, norm_png_bytes, img_w, img_h = _normalize_image_to_png_data_uri(raw_bytes)
 
             # 스타일 옵션 바
             st.markdown("<div style='font-size:13px; font-weight:700; color:#334155; margin:12px 0 6px 0;'>🎨 HTML 서식 스타일 옵션</div>", unsafe_allow_html=True)
