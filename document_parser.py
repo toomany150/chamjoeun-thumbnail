@@ -420,6 +420,60 @@ def _addr_has_lot_or_road_number(addr: str) -> bool:
     return bool(re.search(r"(?:동|리|가|로|길)\s+(?:산\s*)?\d+(?:-\d+)?\b", base))
 
 
+VALID_BUILDING_USE_KEYWORDS = [
+    "공동주택", "단독주택", "다가구", "다세대", "연립", "아파트", "주택",
+    "근린생활", "근린", "업무시설", "오피스텔", "판매시설", "상가", "점포",
+    "공장", "창고", "제조", "숙박", "교육", "의료", "노유자", "문화",
+    "종교", "운동", "위락", "자동차", "위험물", "운수", "방송", "발전",
+    "관광", "복합", "음식점", "소매점", "사무소", "시설", "도시형", "기숙사"
+]
+
+BUILDING_USE_NOISE_KEYWORDS = [
+    "면적", "구조", "층별", "구분", "호수", "가구", "세대", "연면적",
+    "바닥", "지역", "지구", "구역", "지붕", "높이", "비고", "변경",
+    "일련번호", "대지", "소유자", "변동", "㎡", "m2"
+]
+
+
+def _sanitize_building_use(raw: str) -> str:
+    """
+    건축물 용도(종류) 추출값에서 OCR 표 헤더('면적(079', '면적(㎡)', '구조', '층별' 등) 오인식을 원천 차단합니다.
+    유효한 법정 건축물 용도 키워드가 포함된 정상 문자열만 통과시킵니다.
+    """
+    if not raw:
+        return ""
+    s = re.split(r"\s{2,}", str(raw).strip())[0].strip()
+    s = re.sub(r"\s+", " ", s).strip()
+    if not s or len(s) < 2:
+        return ""
+    # 짝이 맞지 않는 열린 괄호(예: '면적(079') 제거
+    if s.count("(") > s.count(")"):
+        s = s.split("(")[0].strip()
+    if not s or len(s) < 2:
+        return ""
+    # 표 헤더/노이즈 키워드 포함 시 즉시 폐기
+    if any(nk in s for nk in BUILDING_USE_NOISE_KEYWORDS):
+        return ""
+    # 실제 법정 건축물 용도 키워드가 최소 1개 이상 포함되어야 유효
+    if not any(vk in s for vk in VALID_BUILDING_USE_KEYWORDS):
+        return ""
+    return s
+
+
+def _sanitize_structure(raw: str) -> str:
+    """주구조 추출값에서 OCR 표 헤더('용도', '면적' 등) 오인식을 원천 차단합니다."""
+    if not raw:
+        return ""
+    s = re.split(r"\s{2,}", str(raw).strip())[0].strip()
+    s = re.sub(r"\s+", " ", s).strip()
+    if not s or any(nk in s for nk in ["용도", "면적", "층별", "구분"]):
+        return ""
+    valid_struct = ["콘크리트", "철골", "철근", "조적", "벽돌", "연와", "블록", "목구조", "목조", "강구조", "스틸", "프리캐스트", "PC", "경량"]
+    if not any(vs in s for vs in valid_struct):
+        return ""
+    return s
+
+
 # 대한민국 국토계획법상 법정 용도지역 표준 목록 (세부/구체적 명칭 우선 정렬)
 LEGAL_ZONING_REGIONS = [
     "제1종전용주거지역", "제2종전용주거지역", "전용주거지역",
@@ -728,16 +782,19 @@ def parse_building_register_title(text: str) -> Dict[str, Any]:
         if p_alt:
             res["parking"] = f"총 {p_alt.group(1)}대"
 
-    # 4. 세대수 / 가구수 (정부24 '0호/0가구/192세대' 형식 포함)
-    hh_slash = re.search(r"\d+\s*호\s*/\s*\d+\s*[가-힣]*\s*/?\s*([\d,]+)\s*세", text)
+    # 4. 세대수 / 가구수 (정부24 '0호/0가구/192세대' 및 OCR 오인식 '08/0가구/192세대' 형식 포함)
+    res["is_summary_title"] = ("총괄표제부" in text.replace(" ", ""))
+    hh_slash = re.search(r"\d+\s*[호80]?\s*/\s*\d+\s*가구\s*/\s*([\d,]+)\s*세", text)
+    if not hh_slash:
+        hh_slash = re.search(r"\d+\s*호\s*/\s*\d+\s*[가-힣]*\s*/?\s*([\d,]+)\s*세", text)
     hh_match = re.search(r"(?:세대수|세대\s*수)\s*[:|]?\s*([\d,]+)\s*세대", text)
-    if hh_slash:
+    if hh_slash and hh_slash.group(1) != "0":
         res["households"] = f"총 {hh_slash.group(1)}세대"
-    elif hh_match:
+    elif hh_match and hh_match.group(1) != "0":
         res["households"] = f"총 {hh_match.group(1)}세대"
     else:
         hh_any = re.search(r"([\d,]+)\s*세대", text)
-        if hh_any:
+        if hh_any and hh_any.group(1) != "0":
             res["households"] = f"총 {hh_any.group(1)}세대"
         else:
             ga_match = re.search(r"(?:가구수|가구\s*수)\s*[:|]?\s*([\d,]+)\s*가구", text)
@@ -748,7 +805,7 @@ def parse_building_register_title(text: str) -> Dict[str, Any]:
         try:
             pk_cnt = int(re.sub(r"[^\d]", "", res["parking"]))
             hh_cnt = int(re.sub(r"[^\d]", "", res["households"]))
-            if hh_cnt > 0:
+            if pk_cnt > 0 and hh_cnt > 0:
                 per_hh = round(pk_cnt / hh_cnt, 2)
                 res["parking"] = f"총 {pk_cnt:,}대 (세대당 {per_hh}대)"
         except Exception:
@@ -759,10 +816,11 @@ def parse_building_register_title(text: str) -> Dict[str, Any]:
     if app_date:
         res["approval_date"] = app_date
 
-    # 6. 주구조 (철근콘크리트구조 등)
+    # 6. 주구조 (철근콘크리트구조 등 - OCR 표 헤더 노이즈 정제)
     struct_match = re.search(r"(?:주구조|주\s*구조|구조)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
-    if struct_match:
-        res["structure"] = clean_val(struct_match.group(1))
+    cand_struct = _sanitize_structure(clean_val(struct_match.group(1))) if struct_match else ""
+    if cand_struct:
+        res["structure"] = cand_struct
     else:
         common_structs = [
             "철골철근콘크리트구조", "철근콘크리트구조", "철골콘크리트구조", "일반철골구조",
@@ -794,15 +852,20 @@ def parse_building_register_title(text: str) -> Dict[str, Any]:
         if elev_num:
             res["elevator"] = f"승강기 {elev_num.group(1)}대 완비"
 
-    # 9. 주용도
+    # 9. 주용도 (OCR 표 헤더 '면적(079' 등 노이즈 완벽 차단)
     use_match = re.search(r"(?:주용도|주\s*용도)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
-    if use_match:
-        res["building_use"] = clean_val(use_match.group(1))
+    cand_use = _sanitize_building_use(clean_val(use_match.group(1))) if use_match else ""
+    if cand_use:
+        res["building_use"] = cand_use
     else:
         if "근린생활시설" in text or "상가" in text:
             res["building_use"] = "제1종 및 제2종 근린생활시설"
+        elif "공동주택" in text and "아파트" in text:
+            res["building_use"] = "공동주택 (아파트)"
         elif "아파트" in text:
             res["building_use"] = "공동주택 (아파트)"
+        elif "공동주택" in text:
+            res["building_use"] = "공동주택"
         elif "오피스텔" in text:
             res["building_use"] = "업무시설 (오피스텔)"
         elif "다세대" in text or "연립" in text:
@@ -1020,16 +1083,18 @@ def parse_building_register_exclusive(text: str) -> Dict[str, Any]:
         res["current_floor"] = current_fl
         res["floor_info"] = current_fl
 
-    # 5. 전유부 주용도
-    use_match = re.search(r"(?:주용도|용도)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
+    # 5. 전유부 주용도 (OCR 표 헤더 '면적(079' 등 노이즈 완벽 차단)
+    use_match = re.search(r"(?:주용도|주\s*용도|용도)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
     if use_match:
-        clean_u = clean_val(use_match.group(1))
+        clean_u = _sanitize_building_use(clean_val(use_match.group(1)))
         if clean_u:
             res["building_use"] = clean_u
     
     if not res.get("building_use"):
         if "아파트" in text:
             res["building_use"] = "공동주택 (아파트)"
+        elif "공동주택" in text:
+            res["building_use"] = "공동주택"
         elif "오피스텔" in text:
             res["building_use"] = "업무시설 (오피스텔)"
         elif "다세대" in text:
@@ -1137,8 +1202,12 @@ def merge_building_registers(title_data: Dict[str, Any], exclusive_data: Dict[st
     if exclusive_data.get("room_bath"):
         merged["room_bath"] = exclusive_data["room_bath"]
 
-    # 5. 주용도 (전유부 우선 -> 표제부)
-    merged["building_use"] = exclusive_data.get("building_use") or title_data.get("building_use") or "공동주택 (아파트)"
+    # 5. 주용도 (전유부 우선 -> 표제부, OCR 표 헤더 노이즈 정제)
+    merged["building_use"] = (
+        _sanitize_building_use(exclusive_data.get("building_use", ""))
+        or _sanitize_building_use(title_data.get("building_use", ""))
+        or "공동주택 (아파트)"
+    )
 
     # 6. 사용승인일 (표제부 우선)
     if title_data.get("approval_date"):
@@ -1157,6 +1226,8 @@ def merge_building_registers(title_data: Dict[str, Any], exclusive_data: Dict[st
         merged["households"] = title_data["households"]
     elif exclusive_data.get("households"):
         merged["households"] = exclusive_data["households"]
+    if "is_summary_title" in title_data:
+        merged["is_summary_title"] = title_data["is_summary_title"]
 
     # 9. 주구조
     if title_data.get("structure"):
@@ -1263,10 +1334,12 @@ def merge_crawled_and_document_data(crawled_data: Dict[str, Any], doc_data: Dict
         else:
             merged["floor_info"] = d_fl
 
-    if doc_data.get("building_use"):
-        merged["building_use"] = doc_data["building_use"]
-    if doc_data.get("structure"):
-        merged["structure"] = doc_data["structure"]
+    clean_doc_use = _sanitize_building_use(doc_data.get("building_use", ""))
+    if clean_doc_use:
+        merged["building_use"] = clean_doc_use
+    clean_doc_struct = _sanitize_structure(doc_data.get("structure", ""))
+    if clean_doc_struct:
+        merged["structure"] = clean_doc_struct
 
     # 사용승인일: 건축물대장에서 유효한 사용승인일이 실제 추출된 경우에만 대장 최우선 덮어쓰기,
     # 그렇지 않으면 네이버 크롤링 사용승인일을 그대로 보존 (기본 예시값으로 덮어쓰기 금지)
@@ -1274,14 +1347,33 @@ def merge_crawled_and_document_data(crawled_data: Dict[str, Any], doc_data: Dict
     if doc_app and doc_app not in ["-", "미상", "확인불가", "공부상 미기재"] and _is_valid_approval_date(doc_app):
         merged["approval_date"] = doc_app
 
-    # 세대수: 건축물대장에 해당면적 세대수 또는 총세대수가 있으면 대장 우선!
+    # 세대수: 총괄표제부이면 대장 최우선, 단일 동 표제부이고 네이버 단지 총 세대수가 더 크면 단지 총 세대수 + 해당동 세대수 병기
     if doc_data.get("households"):
-        merged["households"] = doc_data["households"]
+        doc_hh = str(doc_data["households"]).strip()
+        crawl_hh = str(merged.get("households") or "").strip()
+        is_summary = bool(doc_data.get("is_summary_title", False))
+        try:
+            doc_hh_n = int(re.sub(r"[^\d]", "", doc_hh) or "0")
+            crawl_hh_n = int(re.sub(r"[^\d]", "", crawl_hh) or "0")
+        except Exception:
+            doc_hh_n, crawl_hh_n = 0, 0
+
+        if is_summary or not crawl_hh_n or doc_hh_n >= crawl_hh_n or not doc_hh_n:
+            merged["households"] = doc_hh
+        elif crawl_hh_n > doc_hh_n and doc_hh_n > 0:
+            # 예: 다동 대단지(네이버 총 1,572세대)에서 1개 동 표제부(192세대)를 올린 경우
+            # 동 세대수가 단지 전체 세대수를 덮어쓰지 않고 둘 다 정확히 구분 표기
+            if "해당동" not in crawl_hh:
+                merged["households"] = f"{crawl_hh} (해당동 {doc_hh_n:,}세대)"
+            else:
+                merged["households"] = crawl_hh
 
     # 주차대수: 건축물대장 우선 반영, 대장에 없거나 0대이면 '공부상 미기재 (주차불가)'
     if doc_data.get("parking"):
         p_val = str(doc_data["parking"]).strip()
-        if p_val in ["0대", "총 0대", "없음", "-"]:
+        p_num_m = re.search(r"(\d[\d,]*)\s*대", p_val)
+        p_cnt = int(p_num_m.group(1).replace(",", "")) if p_num_m else -1
+        if p_val in ["0대", "총 0대", "없음", "-"] or p_cnt == 0:
             merged["parking"] = "공부상 미기재 (주차불가)"
         else:
             merged["parking"] = p_val

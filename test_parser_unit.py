@@ -446,6 +446,26 @@ class TestDocumentParser(unittest.TestCase):
         self.assertNotIn("BE", merged["location"])
         self.assertEqual(merged["floor_info"], "25층 / 36층")
         self.assertEqual(merged["approval_date"], "2023년 07월 19일")
+        # 4) 단일 동 표제부(192세대) + 네이버 대단지(1,572세대) 병합 시 단지 총 세대수 보존 + 해당동 병기
+        self.assertEqual(merged["households"], "총 1,572세대 (해당동 192세대)")
+
+    def test_ocr_building_use_header_noise_blocked(self):
+        from document_parser import merge_crawled_and_document_data
+        noisy_excl = """
+        집합건축물대장(전유부)
+        대지위치: 부산광역시 사상구 덕포동 795
+        구분  층별  구조  용도  면적(079
+        전유  25층  철근콘크리트구조  공동주택(아파트)  79.85
+        """
+        e_res = parse_building_register_exclusive(noisy_excl)
+        # '면적(079' 같은 표 헤더 노이즈가 종류(building_use)에 절대 들어가면 안 됨
+        self.assertNotIn("면적", e_res.get("building_use", ""))
+        self.assertNotIn("079", e_res.get("building_use", ""))
+        self.assertIn("공동주택", e_res.get("building_use", ""))
+
+        crawled = {"building_use": "공동주택", "households": "총 1,572세대"}
+        merged = merge_crawled_and_document_data(crawled, {"building_use": "면적(079"})
+        self.assertEqual(merged["building_use"], "공동주택")
 
 
 if __name__ == "__main__":
