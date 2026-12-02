@@ -702,7 +702,9 @@ DIR_MAP = {
     'NE': '북동향', 'EN': '북동향',
     'NW': '북서향', 'WN': '북서향',
 }
-ENTRANCE_MAP = {'10': '복도식', '20': '복합식', '30': '계단식'}
+ENTRANCE_MAP = {'10': '계단식', '20': '복도식', '30': '복합식'}
+# 구 아이비 프록시(proxy_version < 2)의 오매핑({'10':'복도식','20':'복합식','30':'계단식'}) 자동 역보정 테이블
+_LEGACY_PROXY_ENTRANCE_FIX = {'복도식': '계단식', '복합식': '복도식', '계단식': '복합식'}
 HEAT_MAP = {'HT001': '개별난방', 'HT002': '지역난방', 'HT003': '중앙난방'}
 
 
@@ -987,6 +989,13 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                         p_data["direction"] = normalize_direction_kr(p_data["direction"])
                     if p_data.get("spec_line5"):
                         p_data["spec_line5"] = normalize_direction_kr(p_data["spec_line5"])
+                    # 구 아이비 프록시(proxy_version < 2)의 현관구조 코드 오매핑(10/20/30 밀림) 즉시 자동 복원
+                    if p_json.get("proxy_version", 1) < 2 and p_data.get("entrance_type"):
+                        ent_raw = str(p_data["entrance_type"]).strip()
+                        if ent_raw in ENTRANCE_MAP:
+                            p_data["entrance_type"] = ENTRANCE_MAP[ent_raw]
+                        elif ent_raw in _LEGACY_PROXY_ENTRANCE_FIX:
+                            p_data["entrance_type"] = _LEGACY_PROXY_ENTRANCE_FIX[ent_raw]
                     return True, p_json.get("message", f"네이버 매물 [{article_no}] 크롤링 성공 (아이비 서버 경유)"), p_data
                 elif p_json.get("message"):
                     proxy_fail_reason = p_json.get("message")
@@ -1044,7 +1053,7 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
             # [핵심] SSR DataList __term / __definition 및 th/td, dt/dd 정밀 파싱
             pairs = []
             for p_pat in [
-                r'__term">(.*?)</div>\s*<div[^>]*__definition">(.*?)</div>',
+                r'_term"[^>]*>(.*?)</div>\s*<div[^>]*_definition"[^>]*>(.*?)</div>',
                 r'<th[^>]*>(.*?)</th>\s*<td[^>]*>(.*?)</td>',
                 r'<dt[^>]*>(.*?)</dt>\s*<dd[^>]*>(.*?)</dd>',
                 r'class="[^"]*(?:title|term|th|label)[^"]*">(.*?)</div>\s*<div[^"]*(?:data|definition|desc|val)[^"]*">(.*?)</div>',

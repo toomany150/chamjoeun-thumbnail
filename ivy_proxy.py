@@ -71,7 +71,7 @@ DIR_MAP = {
     'NE': '북동향', 'EN': '북동향',
     'NW': '북서향', 'WN': '북서향',
 }
-ENTRANCE_MAP = {'10': '복도식', '20': '복합식', '30': '계단식'}
+ENTRANCE_MAP = {'10': '계단식', '20': '복도식', '30': '복합식'}
 HEAT_MAP = {'HT001': '개별난방', 'HT002': '지역난방', 'HT003': '중앙난방'}
 
 
@@ -342,8 +342,8 @@ def crawl_naver_core(article_no: str) -> Tuple[bool, str, Dict[str, Any]]:
                     res_data["trade_type"] = m_trade.group(1)
                     res_data["price_text"] = m_trade.group(2) + " 원"
 
-            # 2. [가장 강력하고 정확한 파서] SSR DataList __term / __definition 추출
-            pairs = re.findall(r'__term">(.*?)</div>\s*<div[^>]*__definition">(.*?)</div>', html, re.DOTALL)
+            # 2. [가장 강력하고 정확한 파서] SSR DataList _term / _definition 추출
+            pairs = re.findall(r'_term"[^>]*>(.*?)</div>\s*<div[^>]*_definition"[^>]*>(.*?)</div>', html, re.DOTALL)
             data_map = {}
             for k, v in pairs:
                 clean_k = re.sub(r'<[^>]+>', '', k).replace("도움말 보기", "").strip()
@@ -647,6 +647,7 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
             success, message, data = crawl_naver_core(article_no)
             self._send_json(200 if success else 200, {
                 "success": success,
+                "proxy_version": 2,
                 "article_no": article_no,
                 "message": message,
                 "data": data

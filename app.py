@@ -5061,7 +5061,10 @@ def render_tab_apt_ad():
         with c_et1:
             st.markdown("<b>09. 현관구조</b>", unsafe_allow_html=True)
             entrance_opts = ["계단식", "복도식", "복합식"]
-            if st.session_state.ad_entrance_type not in entrance_opts:
+            cur_ent = str(st.session_state.get("ad_entrance_type") or "").strip()
+            if cur_ent and cur_ent not in entrance_opts:
+                entrance_opts = [cur_ent] + entrance_opts
+            elif not cur_ent:
                 st.session_state.ad_entrance_type = entrance_opts[0]
             st.selectbox("현관구조", entrance_opts, key="ad_entrance_type")
         with c_et2:

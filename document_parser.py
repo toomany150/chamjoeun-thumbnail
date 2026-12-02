@@ -1388,7 +1388,7 @@ def merge_crawled_and_document_data(crawled_data: Dict[str, Any], doc_data: Dict
     if not merged.get("approval_date") or str(merged.get("approval_date")).strip() in ["-", "미상"]:
         merged["approval_date"] = "공부상 미기재"
 
-    # 거래가격 및 거래형태는 건축물대장에 없으므로 네이버 크롤링 원본 100% 보존
+    # 거래가격·거래형태·현관구조는 건축물대장에 없으므로 네이버 크롤링 원본 100% 보존
     if crawled_data:
         if crawled_data.get("price_text"):
             merged["price_text"] = crawled_data["price_text"]
@@ -1396,6 +1396,8 @@ def merge_crawled_and_document_data(crawled_data: Dict[str, Any], doc_data: Dict
             merged["thumb_price_text"] = crawled_data["thumb_price_text"]
         if crawled_data.get("trade_type"):
             merged["trade_type"] = crawled_data["trade_type"]
+        if crawled_data.get("entrance_type"):
+            merged["entrance_type"] = crawled_data["entrance_type"]
 
     # 동/호수 및 메인 타이틀 정밀 보정
     if doc_data.get("dong_name"):
