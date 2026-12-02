@@ -206,7 +206,7 @@ SPEC_ITEMS_META = [
     {
         "id": "building_use",
         "num": 14,
-        "title": "종류",
+        "title": "건축물 용도",
         "guide": "건축물대장 상 용도 부합 (공동주택, 업무시설 등)",
         "badge": "법정필수"
     },
@@ -324,8 +324,8 @@ HTML_SHORT_LABELS = {
     "주차대수": "주차대수",
     "주차 대수": "주차대수",
     "해당면적 세대수": "총세대수",
-    "종류": "종류",
-    "건축물 용도": "종류",
+    "건축물 용도": "건축물용도",
+    "종류": "건축물용도",
     "건축물 구조": "건축물구조",
     "사용승인일": "사용승인일",
     "주요 특징": "주요특징",
@@ -405,7 +405,7 @@ def get_ordered_spec_table_data(data: dict) -> list[dict]:
         {"num": 11, "name": "입주가능일", "val": data.get("move_in_date", "즉시입주 협의가능"), "guide": "즉시입주 또는 날짜 협의"},
         {"num": 12, "name": "총주차대수", "val": data.get("parking", "1,685대 (세대당 1.07대)"), "guide": "단지 전체 및 세대당 대수"},
         {"num": 13, "name": "해당면적 세대수", "val": data.get("households", "331세대 (총 1,572세대)"), "guide": "해당 면적형 세대수"},
-        {"num": 14, "name": "종류", "val": data.get("building_use", "공동주택 (아파트)"), "guide": "건축물대장 상 용도"},
+        {"num": 14, "name": "건축물 용도", "val": data.get("building_use", "공동주택 (아파트)"), "guide": "건축물대장 상 용도"},
         {"num": 15, "name": "사용승인일", "val": data.get("approval_date", "2023년 07월 28일"), "guide": "건축물대장 상 사용승인일"},
     ]
 
@@ -452,7 +452,7 @@ def get_house_spec_table_data(data: dict) -> list[dict]:
         {"num": 9, "name": "주차대수", "val": data.get("parking", "총 1대 가능 (마당/자주식)"), "guide": "마당 또는 인근 주차 여부"},
         {"num": 10, "name": "난방(방식/연료)", "val": data.get("heating", "개별난방 / 도시가스"), "guide": "난방방식 및 연료"},
         {"num": 11, "name": "입주가능일", "val": data.get("move_in_date", "즉시입주 협의가능"), "guide": "즉시입주 또는 날짜 협의"},
-        {"num": 12, "name": "종류", "val": data.get("building_use", "단독주택"), "guide": "건축물대장 상 용도"},
+        {"num": 12, "name": "건축물 용도", "val": data.get("building_use", "단독주택"), "guide": "건축물대장 상 용도"},
         {"num": 13, "name": "건축물 구조", "val": data.get("structure", "벽돌구조 / 연와조"), "guide": "건축물대장 주구조"},
         {"num": 14, "name": "사용승인일", "val": data.get("approval_date", "1998년 05월 12일"), "guide": "건축물대장 상 사용승인일"},
         {"num": 15, "name": "주요 특징", "val": data.get("feature", "마당 넓음 · 올리모델링 완료"), "guide": "매물 특장점"},
@@ -493,7 +493,7 @@ def get_factory_spec_table_data(data: dict) -> list[dict]:
         {"num": 1, "name": "소재지", "val": data.get("location", "부산광역시 사상구 삼락동 사상공단"), "guide": "동·리 및 지번 표기"},
         {"num": 2, "name": "대지 / 연면적", "val": area_display, "guide": "공장용지 및 건축 연면적"},
         {"num": 3, "name": "용도지역 / 지목", "val": data.get("zoning", "일반공업지역 / 공장용지"), "guide": "토지이용계획원 기준"},
-        {"num": 4, "name": "종류", "val": data.get("building_use", "공장 (제조업소)"), "guide": "건축물대장 상 용도"},
+        {"num": 4, "name": "건축물 용도", "val": data.get("building_use", "공장 (제조업소)"), "guide": "건축물대장 상 용도"},
         {"num": 5, "name": "층고 / 처마고", "val": data.get("height", "처마 8.5m / 최고 9.5m"), "guide": "유효 층고"},
         {"num": 6, "name": "호이스트 설비", "val": data.get("hoist", "5톤 1기 완비"), "guide": "호이스트 용량 및 유무"},
         {"num": 7, "name": "동력 (전기)", "val": data.get("power", "150kW 수전설비"), "guide": "인입 동력 전력"},

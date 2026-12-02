@@ -438,7 +438,9 @@ class TestDocumentParser(unittest.TestCase):
             "trade_type": "매매",
             "floor_info": "25층 / 36층",
             "approval_date": "2023년 07월 28일",
+            "parking": "총 1,685대 (세대당 1.07대)",
             "households": "총 1,572세대",
+            "building_use": "공동주택",
         }
         merged = merge_crawled_and_document_data(crawled, doc_res)
         self.assertEqual(merged["price_text"], "5억 8,000만 원")
@@ -446,8 +448,10 @@ class TestDocumentParser(unittest.TestCase):
         self.assertNotIn("BE", merged["location"])
         self.assertEqual(merged["floor_info"], "25층 / 36층")
         self.assertEqual(merged["approval_date"], "2023년 07월 19일")
-        # 4) 단일 동 표제부(192세대) + 네이버 대단지(1,572세대) 병합 시 단지 총 세대수 보존 + 해당동 병기
-        self.assertEqual(merged["households"], "총 1,572세대 (해당동 192세대)")
+        # 4) 12. 총주차대수, 13. 해당면적 세대수, 14. 건축물 용도는 매물번호(네이버) 값 최우선 유지
+        self.assertEqual(merged["parking"], "총 1,685대 (세대당 1.07대)")
+        self.assertEqual(merged["households"], "총 1,572세대")
+        self.assertEqual(merged["building_use"], "공동주택")
 
     def test_ocr_building_use_header_noise_blocked(self):
         from document_parser import merge_crawled_and_document_data
@@ -456,15 +460,25 @@ class TestDocumentParser(unittest.TestCase):
         대지위치: 부산광역시 사상구 덕포동 795
         구분  층별  구조  용도  면적(079
         전유  25층  철근콘크리트구조  공동주택(아파트)  79.85
+        지하주차장  46.8719
         """
         e_res = parse_building_register_exclusive(noisy_excl)
-        # '면적(079' 같은 표 헤더 노이즈가 종류(building_use)에 절대 들어가면 안 됨
+        t_res = parse_building_register_title(noisy_excl)
+        # '면적(079' 같은 표 헤더 노이즈가 건축물 용도에 절대 들어가면 안 됨
         self.assertNotIn("면적", e_res.get("building_use", ""))
         self.assertNotIn("079", e_res.get("building_use", ""))
         self.assertIn("공동주택", e_res.get("building_use", ""))
+        # '지하주차장 46.8719' 면적 소수점이 주차대수로 오인식되면 안 됨
+        self.assertNotEqual(t_res.get("parking"), "46.8719")
 
-        crawled = {"building_use": "공동주택", "households": "총 1,572세대"}
-        merged = merge_crawled_and_document_data(crawled, {"building_use": "면적(079"})
+        crawled = {
+            "parking": "총 1,685대 (세대당 1.07대)",
+            "households": "331세대 (총 1,572세대)",
+            "building_use": "공동주택",
+        }
+        merged = merge_crawled_and_document_data(crawled, {"parking": "46.8719", "households": "총 361세대", "building_use": "면적(079"})
+        self.assertEqual(merged["parking"], "총 1,685대 (세대당 1.07대)")
+        self.assertEqual(merged["households"], "331세대 (총 1,572세대)")
         self.assertEqual(merged["building_use"], "공동주택")
 
 

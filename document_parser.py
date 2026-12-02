@@ -773,8 +773,15 @@ def parse_building_register_title(text: str) -> Dict[str, Any]:
             elif "기계식" in p_raw:
                 res["parking"] += " (기계식)"
         else:
+            # '지하주차장 46.8719(㎡)' 같은 면적 소수점이 주차대수로 오인식되지 않도록 '대' 단위 정수만 허용
             clean_pk = clean_val(p_raw)
-            if clean_pk and any(c.isdigit() for c in clean_pk) and not _is_header_noise(clean_pk) and "승강기" not in clean_pk:
+            if (
+                clean_pk
+                and "대" in clean_pk
+                and not re.search(r"\d+\.\d{2,}", clean_pk)
+                and not _is_header_noise(clean_pk)
+                and "승강기" not in clean_pk
+            ):
                 res["parking"] = clean_pk
 
     if not res.get("parking"):
@@ -1334,9 +1341,13 @@ def merge_crawled_and_document_data(crawled_data: Dict[str, Any], doc_data: Dict
         else:
             merged["floor_info"] = d_fl
 
+    # 14. 건축물 용도: 매물번호(네이버) 값이 있으면 네이버 값 최우선 유지, 없을 때만 대장 값 보완
+    crawl_use = str(merged.get("building_use") or "").strip()
     clean_doc_use = _sanitize_building_use(doc_data.get("building_use", ""))
-    if clean_doc_use:
-        merged["building_use"] = clean_doc_use
+    if not crawl_use or crawl_use in ["-", "미상", "공부상 미기재"]:
+        if clean_doc_use:
+            merged["building_use"] = clean_doc_use
+
     clean_doc_struct = _sanitize_structure(doc_data.get("structure", ""))
     if clean_doc_struct:
         merged["structure"] = clean_doc_struct
@@ -1347,38 +1358,31 @@ def merge_crawled_and_document_data(crawled_data: Dict[str, Any], doc_data: Dict
     if doc_app and doc_app not in ["-", "미상", "확인불가", "공부상 미기재"] and _is_valid_approval_date(doc_app):
         merged["approval_date"] = doc_app
 
-    # 세대수: 총괄표제부이면 대장 최우선, 단일 동 표제부이고 네이버 단지 총 세대수가 더 크면 단지 총 세대수 + 해당동 세대수 병기
-    if doc_data.get("households"):
-        doc_hh = str(doc_data["households"]).strip()
-        crawl_hh = str(merged.get("households") or "").strip()
-        is_summary = bool(doc_data.get("is_summary_title", False))
-        try:
-            doc_hh_n = int(re.sub(r"[^\d]", "", doc_hh) or "0")
-            crawl_hh_n = int(re.sub(r"[^\d]", "", crawl_hh) or "0")
-        except Exception:
-            doc_hh_n, crawl_hh_n = 0, 0
+    # 13. 해당면적 세대수: 매물번호(네이버) 값이 있으면 네이버 값 최우선 유지, 없을 때만 대장 값 보완
+    crawl_hh = str(merged.get("households") or "").strip()
+    if not crawl_hh or crawl_hh in ["-", "미상", "확인불가", "공부상 미기재"]:
+        if doc_data.get("households"):
+            merged["households"] = str(doc_data["households"]).strip()
 
-        if is_summary or not crawl_hh_n or doc_hh_n >= crawl_hh_n or not doc_hh_n:
-            merged["households"] = doc_hh
-        elif crawl_hh_n > doc_hh_n and doc_hh_n > 0:
-            # 예: 다동 대단지(네이버 총 1,572세대)에서 1개 동 표제부(192세대)를 올린 경우
-            # 동 세대수가 단지 전체 세대수를 덮어쓰지 않고 둘 다 정확히 구분 표기
-            if "해당동" not in crawl_hh:
-                merged["households"] = f"{crawl_hh} (해당동 {doc_hh_n:,}세대)"
-            else:
-                merged["households"] = crawl_hh
+    # 12. 총주차대수: 매물번호(네이버) 값이 있으면 네이버 값 최우선 유지 (대장 공용주차장 면적 '46.8719' 등 덮어쓰기 원천 차단)
+    crawl_pk = str(merged.get("parking") or "").strip()
+    crawl_pk_m = re.search(r"(\d[\d,]*)\s*대", crawl_pk)
+    crawl_pk_cnt = int(crawl_pk_m.group(1).replace(",", "")) if crawl_pk_m else -1
+    has_valid_crawl_pk = bool(
+        crawl_pk
+        and crawl_pk not in ["-", "0대", "총 0대", "없음", "공부상 미기재", "공부상 미기재 (주차불가)"]
+        and crawl_pk_cnt != 0
+        and not re.match(r"^\d+\.\d+$", crawl_pk)
+    )
 
-    # 주차대수: 건축물대장 우선 반영, 대장에 없거나 0대이면 '공부상 미기재 (주차불가)'
-    if doc_data.get("parking"):
-        p_val = str(doc_data["parking"]).strip()
+    if not has_valid_crawl_pk:
+        p_val = str(doc_data.get("parking") or "").strip()
         p_num_m = re.search(r"(\d[\d,]*)\s*대", p_val)
         p_cnt = int(p_num_m.group(1).replace(",", "")) if p_num_m else -1
-        if p_val in ["0대", "총 0대", "없음", "-"] or p_cnt == 0:
-            merged["parking"] = "공부상 미기재 (주차불가)"
-        else:
+        if p_val and "대" in p_val and p_cnt > 0 and not re.match(r"^\d+\.\d+$", p_val):
             merged["parking"] = p_val
-    elif not merged.get("parking") or str(merged.get("parking")).strip() in ["-", "0대", "총 0대", "없음"]:
-        merged["parking"] = "공부상 미기재 (주차불가)"
+        else:
+            merged["parking"] = "공부상 미기재 (주차불가)"
 
     # 사용승인일 미기재 안전 보정
     if not merged.get("approval_date") or str(merged.get("approval_date")).strip() in ["-", "미상"]:
