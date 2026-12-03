@@ -42,7 +42,6 @@ SHEET_HEADERS = [
 
 SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
-    "https://www.googleapis.com/auth/drive",
 ]
 
 
@@ -293,12 +292,24 @@ def check_gsheet_connection() -> Tuple[bool, str, str]:
         count = max(0, len([r for r in all_rows[1:] if str(r).strip()]))
         return True, f"구글 드라이브(구글 시트) 영구 보관함 연동됨 · 보관 {count}건", sheet_url
     except Exception as e:
-        err_str = str(e)
-        if "403" in err_str or "Permission" in err_str or "PERMISSION_DENIED" in err_str:
-            return False, f"구글 시트 공유 권한 필요: 시트 우측 상단 [공유]에서 '{sa_email}'을 편집자로 추가해 주세요!", sheet_url
-        if "404" in err_str or "not found" in err_str.lower():
-            return False, "구글 시트를 찾을 수 없습니다. GOOGLE_SHEET_URL 주소를 확인해 주세요.", sheet_url
-        return False, f"구글 시트 연결 오류: {err_str[:120]}", sheet_url
+        err_type = type(e).__name__
+        err_str = str(e).strip()
+        resp_text = ""
+        try:
+            if hasattr(e, "response") and e.response is not None:
+                resp_text = str(getattr(e.response, "text", "") or "").strip()
+        except Exception:
+            pass
+        combined = f"{err_str} {resp_text}".strip()
+
+        if "has not been used" in combined or "SERVICE_DISABLED" in combined or "is disabled" in combined:
+            return False, "Google Cloud에서 'Google Sheets API' 사용 설정이 필요합니다! (구글 클라우드 콘솔 → API 및 서비스 → Google Sheets API '사용' 클릭)", sheet_url
+        if isinstance(e, PermissionError) or "403" in combined or "Permission" in combined or "PERMISSION_DENIED" in combined:
+            return False, f"구글 시트 공유 권한 필요 ({err_type}): 시트 우측 상단 [공유]에서 '{sa_email}'을 편집자로 추가했는지 확인해 주세요!", sheet_url
+        if err_type == "SpreadsheetNotFound" or "404" in combined or "not found" in combined.lower():
+            return False, f"구글 시트를 찾을 수 없습니다 ({err_type}): GOOGLE_SHEET_URL 주소가 정확한지, '{sa_email}'에 편집자 공유가 되었는지 확인해 주세요.", sheet_url
+        detail = err_str or resp_text or repr(e)
+        return False, f"구글 시트 연결 오류 ({err_type}): {detail[:180]}", sheet_url
 
 
 def _record_to_row(filename: str, record_payload: Dict[str, Any]) -> List[str]:
