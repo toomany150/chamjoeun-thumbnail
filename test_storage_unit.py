@@ -239,8 +239,8 @@ class TestStorageManager(unittest.TestCase):
         self.assertIn("\nABC\n", sa_norm["private_key"])
         self.assertIsNone(gs._normalize_sa_dict("{invalid json"))
 
-        # 2b. Recovery when TOML """ unescaped \n to literal newline & stray prefix text exists
-        sa_raw_relaxed = '여기에 붙여넣기\n{\n  "type": "service_account",\n  "client_email": "bot@test.iam.gserviceaccount.com",\n  "private_key": "-----BEGIN PRIVATE KEY-----\nLINE1\n-----END PRIVATE KEY-----\n"\n}\n'
+        # 2b. Recovery when TOML """ unescaped \n to literal newline & stray prefix text with ({ ... }) exists
+        sa_raw_relaxed = '여기에 파일 전체 내용({ ... })을 붙여넣기\n{\n  "type": "service_account",\n  "client_email": "bot@test.iam.gserviceaccount.com",\n  "private_key": "-----BEGIN PRIVATE KEY-----\nLINE1\n-----END PRIVATE KEY-----\n"\n}\n'
         sa_norm2 = gs._normalize_sa_dict(sa_raw_relaxed)
         self.assertIsNotNone(sa_norm2)
         self.assertEqual(sa_norm2["client_email"], "bot@test.iam.gserviceaccount.com")

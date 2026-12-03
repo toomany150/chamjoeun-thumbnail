@@ -73,15 +73,23 @@ def _normalize_sa_dict(raw: Any) -> Optional[Dict[str, Any]]:
         try:
             data = json.loads(s, strict=False)
         except Exception:
-            # 2차: 앞뒤에 안내 문구 등이 섞여 있는 경우 첫 '{' ~ 마지막 '}' 구간만 추출해 재시도
-            start_i = s.find("{")
+            # 2차: 앞뒤에 안내 문구(예: '({ ... })')가 남아있는 경우 모든 '{' 시작 위치에서 순차 파싱 시도
             end_i = s.rfind("}")
-            if start_i != -1 and end_i > start_i:
-                try:
-                    data = json.loads(s[start_i:end_i + 1], strict=False)
-                except Exception:
-                    return None
-            else:
+            if end_i != -1:
+                search_pos = 0
+                while True:
+                    start_i = s.find("{", search_pos)
+                    if start_i == -1 or start_i >= end_i:
+                        break
+                    try:
+                        cand = json.loads(s[start_i:end_i + 1], strict=False)
+                        if isinstance(cand, dict) and cand.get("client_email") and cand.get("private_key"):
+                            data = cand
+                            break
+                    except Exception:
+                        pass
+                    search_pos = start_i + 1
+            if data is None:
                 return None
     else:
         try:
