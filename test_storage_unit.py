@@ -120,5 +120,97 @@ class TestStorageManager(unittest.TestCase):
         self.assertTrue(any("2_창문부착용A4" in n for n in namelist))
         self.assertTrue(any("3_중개대상물정보" in n for n in namelist))
 
+    def test_ivy_proxy_storage_end_to_end(self):
+        import shutil
+        import threading
+        import tempfile
+        import requests
+        from http.server import ThreadingHTTPServer
+        import ivy_proxy
+
+        orig_dir = ivy_proxy.PROXY_STORAGE_DIR
+        orig_key = ivy_proxy.ProxyRequestHandler.auth_key
+        tmp_dir = tempfile.mkdtemp(prefix="ivy_storage_test_")
+        ivy_proxy.PROXY_STORAGE_DIR = tmp_dir
+        ivy_proxy.ProxyRequestHandler.auth_key = "testkey123"
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), ivy_proxy.ProxyRequestHandler)
+        port = httpd.server_address[1]
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+        base = f"http://127.0.0.1:{port}"
+        sess = requests.Session()
+        sess.trust_env = False
+        try:
+            # 1. Health check
+            r_h = sess.get(f"{base}/health", timeout=3)
+            self.assertEqual(r_h.status_code, 200)
+            self.assertTrue(r_h.json().get("storage_enabled"))
+
+            # 2. Auth rejection
+            r_403 = sess.get(f"{base}/storage/list", params={"key": "wrong"}, timeout=3)
+            self.assertEqual(r_403.status_code, 403)
+
+            # 3. Save
+            rec = {
+                "filename": "아파트_2664012103_20261203.json",
+                "item_no": "2664012103",
+                "prop_type": "apt",
+                "prop_type_label": "아파트",
+                "status": "진행중",
+                "memo": "급매",
+                "saved_at": "2026-12-03 11:55:00",
+                "summary": {"main_title": "사상 중흥S-클래스", "price_text": "5억 8천", "location": "덕포동 795", "trade_type": "매매"},
+                "thumbnail_data": {"main_title": "사상 중흥S-클래스"},
+                "poster_data": {},
+                "ad_spec_data": {"ad_price_text": "5억 8,000만 원"},
+            }
+            r_s = sess.post(
+                f"{base}/storage/save",
+                params={"key": "testkey123"},
+                json={"filename": rec["filename"], "record": rec},
+                timeout=3
+            )
+            self.assertEqual(r_s.status_code, 200)
+            self.assertTrue(r_s.json().get("success"))
+
+            # 4. List & Get
+            r_l = sess.get(f"{base}/storage/list", params={"key": "testkey123"}, timeout=3)
+            self.assertEqual(r_l.status_code, 200)
+            self.assertEqual(r_l.json().get("count"), 1)
+
+            r_g = sess.get(f"{base}/storage/get", params={"key": "testkey123", "filename": rec["filename"]}, timeout=3)
+            self.assertEqual(r_g.status_code, 200)
+            self.assertEqual(r_g.json()["record"]["item_no"], "2664012103")
+
+            # 5. Status update
+            r_st = sess.post(
+                f"{base}/storage/status",
+                params={"key": "testkey123"},
+                json={"filename": rec["filename"], "status": "거래완료"},
+                timeout=3
+            )
+            self.assertEqual(r_st.status_code, 200)
+            r_g2 = sess.get(f"{base}/storage/get", params={"key": "testkey123", "filename": rec["filename"]}, timeout=3)
+            self.assertEqual(r_g2.json()["record"]["status"], "거래완료")
+
+            # 6. Delete
+            r_d = sess.post(
+                f"{base}/storage/delete",
+                params={"key": "testkey123"},
+                json={"filename": rec["filename"]},
+                timeout=3
+            )
+            self.assertEqual(r_d.status_code, 200)
+            r_l2 = sess.get(f"{base}/storage/list", params={"key": "testkey123"}, timeout=3)
+            self.assertEqual(r_l2.json().get("count"), 0)
+        finally:
+            sess.close()
+            httpd.shutdown()
+            httpd.server_close()
+            ivy_proxy.PROXY_STORAGE_DIR = orig_dir
+            ivy_proxy.ProxyRequestHandler.auth_key = orig_key
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
 if __name__ == "__main__":
     unittest.main()

@@ -23,7 +23,7 @@ import os
 import re
 import json
 import argparse
-from typing import Dict, Any, Tuple
+from typing import Dict, Any, Tuple, Optional
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 import requests
@@ -579,6 +579,27 @@ def crawl_naver_core(article_no: str) -> Tuple[bool, str, Dict[str, Any]]:
     return False, f"네이버 매물 [{article_no}] 정보를 가져오지 못했습니다. (사유: {', '.join(error_reasons) or '응답 없음'})", {}
 
 
+PROXY_STORAGE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "saved_records")
+MAX_STORAGE_BODY_BYTES = 2 * 1024 * 1024  # 2MB (JSON 매물 1건은 약 2KB)
+
+
+def _ensure_proxy_storage_dir():
+    os.makedirs(PROXY_STORAGE_DIR, exist_ok=True)
+
+
+def _safe_storage_filename(raw_name: str) -> str:
+    """경로 이탈(../ 등)을 원천 차단하고 안전한 .json 파일명만 반환합니다."""
+    if not raw_name:
+        return ""
+    base = os.path.basename(str(raw_name).strip())
+    base = re.sub(r'[\\/:*?"<>|]+', '_', base).strip()
+    if not base or base in [".", ".."] or len(base) > 120:
+        return ""
+    if not base.lower().endswith(".json"):
+        base += ".json"
+    return base
+
+
 class ProxyRequestHandler(BaseHTTPRequestHandler):
     auth_key = DEFAULT_KEY
 
@@ -588,15 +609,38 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(response_bytes)))
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "*")
         self.end_headers()
         self.wfile.write(response_bytes)
 
+    def _check_auth(self, query: Dict[str, Any]) -> bool:
+        req_key = query.get("key", [""])[0] or self.headers.get("X-Auth-Key", "")
+        if self.auth_key and req_key != self.auth_key:
+            self._send_json(403, {
+                "success": False,
+                "message": "인증 실패: 잘못된 API 키(key)입니다."
+            })
+            return False
+        return True
+
+    def _read_json_body(self) -> Optional[Dict[str, Any]]:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except Exception:
+            length = 0
+        if length <= 0 or length > MAX_STORAGE_BODY_BYTES:
+            return None
+        try:
+            raw = self.rfile.read(length)
+            return json.loads(raw.decode("utf-8"))
+        except Exception:
+            return None
+
     def do_OPTIONS(self):
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "*")
         self.end_headers()
 
@@ -607,21 +651,24 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
 
         # 1. 헬스 체크
         if path in ["/", "/health", "/status"]:
+            _ensure_proxy_storage_dir()
+            try:
+                saved_cnt = len([f for f in os.listdir(PROXY_STORAGE_DIR) if f.endswith(".json")])
+            except Exception:
+                saved_cnt = 0
             self._send_json(200, {
                 "status": "ok",
                 "service": "chamjoeun-ivy-naver-proxy",
-                "message": "아이비 네이버 부동산 중계 프록시 서버가 정상 작동 중입니다."
+                "proxy_version": 2,
+                "storage_enabled": True,
+                "saved_count": saved_cnt,
+                "message": "아이비 네이버 부동산 중계 & 영구 매물보관함 서버가 정상 작동 중입니다."
             })
             return
 
         # 2. 크롤링 엔드포인트: /crawl?article=2656663434&key=chamjoeun
         if path == "/crawl":
-            req_key = query.get("key", [""])[0] or self.headers.get("X-Auth-Key", "")
-            if self.auth_key and req_key != self.auth_key:
-                self._send_json(403, {
-                    "success": False,
-                    "message": "인증 실패: 잘못된 API 키(key)입니다."
-                })
+            if not self._check_auth(query):
                 return
 
             article_val = query.get("article", [""])[0]
@@ -645,7 +692,7 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
             print(f"[ivy-proxy] 크롤링 요청 접수: {article_no}")
 
             success, message, data = crawl_naver_core(article_no)
-            self._send_json(200 if success else 200, {
+            self._send_json(200, {
                 "success": success,
                 "proxy_version": 2,
                 "article_no": article_no,
@@ -654,8 +701,148 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
             })
             return
 
+        # 3. [영구 매물보관함] 전체 목록 조회: GET /storage/list?key=...
+        if path == "/storage/list":
+            if not self._check_auth(query):
+                return
+            _ensure_proxy_storage_dir()
+            records = []
+            try:
+                for fn in os.listdir(PROXY_STORAGE_DIR):
+                    if not fn.endswith(".json"):
+                        continue
+                    fp = os.path.join(PROXY_STORAGE_DIR, fn)
+                    try:
+                        with open(fp, "r", encoding="utf-8") as f:
+                            data = json.load(f)
+                        summary = data.get("summary", {})
+                        mtime = os.path.getmtime(fp)
+                        records.append({
+                            "filename": fn,
+                            "file_id": fn.replace(".json", ""),
+                            "item_no": data.get("item_no", ""),
+                            "prop_type": data.get("prop_type", "apt"),
+                            "prop_type_label": data.get("prop_type_label", "아파트"),
+                            "status": data.get("status", "진행중"),
+                            "memo": data.get("memo", ""),
+                            "saved_at": data.get("saved_at", ""),
+                            "mtime": mtime,
+                            "main_title": summary.get("main_title", fn),
+                            "price_text": summary.get("price_text", ""),
+                            "location": summary.get("location", ""),
+                            "trade_type": summary.get("trade_type", "매매")
+                        })
+                    except Exception:
+                        continue
+            except Exception as e:
+                self._send_json(500, {"success": False, "message": f"목록 조회 실패: {e}"})
+                return
+            records.sort(key=lambda x: x.get("mtime", 0), reverse=True)
+            self._send_json(200, {"success": True, "count": len(records), "records": records})
+            return
+
+        # 4. [영구 매물보관함] 단건 상세 조회: GET /storage/get?filename=...&key=...
+        if path == "/storage/get":
+            if not self._check_auth(query):
+                return
+            fn = _safe_storage_filename(query.get("filename", [""])[0])
+            if not fn:
+                self._send_json(400, {"success": False, "message": "유효하지 않은 파일명입니다."})
+                return
+            _ensure_proxy_storage_dir()
+            fp = os.path.join(PROXY_STORAGE_DIR, fn)
+            if not os.path.exists(fp):
+                self._send_json(404, {"success": False, "message": "매물 파일이 존재하지 않습니다."})
+                return
+            try:
+                with open(fp, "r", encoding="utf-8") as f:
+                    record = json.load(f)
+                self._send_json(200, {"success": True, "filename": fn, "record": record})
+            except Exception as e:
+                self._send_json(500, {"success": False, "message": f"파일 읽기 실패: {e}"})
+            return
+
         # 미등록 경로
-        self._send_json(404, {"success": False, "message": "존재하지 않는 경로입니다. (/crawl 또는 /health 사용)"})
+        self._send_json(404, {"success": False, "message": "존재하지 않는 경로입니다. (/crawl, /storage/*, /health 사용)"})
+
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+        query = parse_qs(parsed.query)
+
+        if not self._check_auth(query):
+            return
+
+        body = self._read_json_body()
+        if not isinstance(body, dict):
+            self._send_json(400, {"success": False, "message": "올바른 JSON 요청 본문이 필요합니다."})
+            return
+
+        # 1. [영구 매물보관함] 저장: POST /storage/save
+        if path == "/storage/save":
+            fn = _safe_storage_filename(body.get("filename", ""))
+            record = body.get("record")
+            if not fn or not isinstance(record, dict):
+                self._send_json(400, {"success": False, "message": "filename 및 record(JSON 객체)가 필요합니다."})
+                return
+            _ensure_proxy_storage_dir()
+            fp = os.path.join(PROXY_STORAGE_DIR, fn)
+            tmp_fp = fp + ".tmp"
+            try:
+                with open(tmp_fp, "w", encoding="utf-8") as f:
+                    json.dump(record, f, ensure_ascii=False, indent=2)
+                os.replace(tmp_fp, fp)
+                print(f"[ivy-storage] 매물 저장 완료: {fn}")
+                self._send_json(200, {"success": True, "filename": fn, "message": f"매물 [{fn}] 아이비 서버 영구 보관 완료!"})
+            except Exception as e:
+                self._send_json(500, {"success": False, "message": f"서버 저장 실패: {e}"})
+            return
+
+        # 2. [영구 매물보관함] 삭제: POST /storage/delete
+        if path == "/storage/delete":
+            fn = _safe_storage_filename(body.get("filename", ""))
+            if not fn:
+                self._send_json(400, {"success": False, "message": "유효하지 않은 파일명입니다."})
+                return
+            _ensure_proxy_storage_dir()
+            fp = os.path.join(PROXY_STORAGE_DIR, fn)
+            if not os.path.exists(fp):
+                self._send_json(404, {"success": False, "message": "삭제할 파일이 존재하지 않습니다."})
+                return
+            try:
+                os.remove(fp)
+                print(f"[ivy-storage] 매물 삭제 완료: {fn}")
+                self._send_json(200, {"success": True, "filename": fn, "message": f"매물 [{fn}] 삭제 완료!"})
+            except Exception as e:
+                self._send_json(500, {"success": False, "message": f"서버 삭제 실패: {e}"})
+            return
+
+        # 3. [영구 매물보관함] 상태 변경: POST /storage/status
+        if path == "/storage/status":
+            fn = _safe_storage_filename(body.get("filename", ""))
+            new_status = str(body.get("status", "")).strip()
+            if not fn or not new_status:
+                self._send_json(400, {"success": False, "message": "filename 및 status가 필요합니다."})
+                return
+            _ensure_proxy_storage_dir()
+            fp = os.path.join(PROXY_STORAGE_DIR, fn)
+            if not os.path.exists(fp):
+                self._send_json(404, {"success": False, "message": "매물 파일이 존재하지 않습니다."})
+                return
+            try:
+                with open(fp, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                data["status"] = new_status
+                tmp_fp = fp + ".tmp"
+                with open(tmp_fp, "w", encoding="utf-8") as f:
+                    json.dump(data, f, ensure_ascii=False, indent=2)
+                os.replace(tmp_fp, fp)
+                self._send_json(200, {"success": True, "filename": fn, "status": new_status, "message": f"매물 상태 [{new_status}] 변경 완료!"})
+            except Exception as e:
+                self._send_json(500, {"success": False, "message": f"상태 변경 실패: {e}"})
+            return
+
+        self._send_json(404, {"success": False, "message": "지원하지 않는 POST 경로입니다."})
 
     def log_message(self, format, *args):
         # 콘솔에 깔끔하게 한 줄 로그 출력

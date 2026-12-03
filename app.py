@@ -2748,8 +2748,8 @@ def render_smart_autocomplete_console(target_prop_type="apt"):
                     memo=q_memo.strip()
                 )
                 if s_ok:
-                    st.success(f"🎉 {s_msg}")
-                    st.rerun()
+                    st.toast(f"🎉 {s_msg}", icon="💾")
+                    st.success(f"🎉 {s_msg} (상단 '📁 매물보관함'에서 언제든 1초 만에 불러올 수 있습니다!)")
                 else:
                     st.error(f"⚠️ {s_msg}")
 

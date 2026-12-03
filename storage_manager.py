@@ -22,6 +22,11 @@ import zipfile
 import datetime
 from typing import Dict, Any, List, Tuple, Optional
 
+try:
+    import requests
+except ImportError:
+    requests = None
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STORAGE_DIR = os.path.join(BASE_DIR, "saved_records")
 
@@ -41,6 +46,76 @@ PROP_LABEL_TO_TYPE = {
     "공장": "factory",
     "토지": "factory"
 }
+
+
+def _get_ivy_storage_config() -> Tuple[str, str]:
+    """
+    Streamlit Secrets 또는 환경변수에서 이미 설정된 아이비 서버 주소(NAVER_PROXY_URL)와 키(NAVER_PROXY_KEY)를 가져옵니다.
+    단위 테스트에서 STORAGE_DIR을 임시 디렉토리로 덮어쓴 경우 원격 호출을 건너뛰어 로컬 테스트를 보호합니다.
+    """
+    default_dir = os.path.join(BASE_DIR, "saved_records")
+    if os.path.abspath(STORAGE_DIR) != os.path.abspath(default_dir):
+        return "", ""
+
+    url = os.environ.get("NAVER_PROXY_URL", "").strip()
+    key = os.environ.get("NAVER_PROXY_KEY", "").strip()
+    if not url:
+        try:
+            import streamlit as st
+            if hasattr(st, "secrets"):
+                url = str(st.secrets.get("NAVER_PROXY_URL", "")).strip()
+                key = str(st.secrets.get("NAVER_PROXY_KEY", key)).strip()
+        except Exception:
+            pass
+    return url.rstrip("/"), key
+
+
+def _ivy_storage_call(
+    method: str,
+    endpoint: str,
+    params: Optional[Dict[str, Any]] = None,
+    payload: Optional[Dict[str, Any]] = None,
+    timeout: float = 5.0
+) -> Tuple[bool, Dict[str, Any]]:
+    """아이비 서버 영구 매물보관함 REST API(/storage/*) 호출 헬퍼"""
+    if requests is None:
+        return False, {"message": "requests 모듈 없음"}
+    url, key = _get_ivy_storage_config()
+    if not url:
+        return False, {"message": "아이비 서버 미설정"}
+
+    req_params = dict(params or {})
+    if key:
+        req_params["key"] = key
+    headers = {"X-Auth-Key": key} if key else {}
+    full_url = f"{url}{endpoint}"
+    try:
+        if method.upper() == "POST":
+            r = requests.post(full_url, params=req_params, json=payload or {}, headers=headers, timeout=timeout)
+        else:
+            r = requests.get(full_url, params=req_params, headers=headers, timeout=timeout)
+        if r.status_code == 200:
+            j = r.json()
+            if j.get("success", False) or j.get("status") == "ok":
+                return True, j
+            return False, j
+        return False, {"status_code": r.status_code, "message": f"HTTP {r.status_code}"}
+    except Exception as e:
+        return False, {"message": str(e)}
+
+
+def check_ivy_storage_status() -> Tuple[bool, str]:
+    """아이비 서버의 영구 보관함(/storage/*) 활성 여부를 확인합니다."""
+    url, _ = _get_ivy_storage_config()
+    if not url:
+        return False, "로컬 폴더 모드 (NAVER_PROXY_URL 미설정)"
+    ok, data = _ivy_storage_call("GET", "/health", timeout=3.0)
+    if ok and data.get("storage_enabled"):
+        cnt = data.get("saved_count", 0)
+        return True, f"아이비 서버 영구 보관함 연동됨 ({url} · 보관 {cnt}건)"
+    if ok:
+        return False, f"아이비 서버({url})가 구버전 실행 중 — 서버에 최신 ivy_proxy.py 반영 후 재실행하면 영구 연동됩니다."
+    return False, f"아이비 서버({url}) 연결 대기 중 (로컬 임시 모드로 작동)"
 
 
 def ensure_storage_dir():
@@ -154,18 +229,39 @@ def save_listing_record(
         "ad_spec_data": ad_spec_data or {}
     }
 
+    local_saved = False
+    local_err = ""
     try:
         with open(filepath, "w", encoding="utf-8") as f:
             json.dump(record_payload, f, ensure_ascii=False, indent=2)
-        return True, f"매물 [{filename}] 보관 완료!", filename
+        local_saved = True
     except Exception as e:
-        return False, f"매물 저장 실패: {e}", ""
+        local_err = str(e)
+
+    # 아이비 서버 영구 보관함 동시 저장 (설정되어 있고 /storage/save 활성 시 100% 영구 보관)
+    ivy_ok, ivy_res = _ivy_storage_call(
+        "POST",
+        "/storage/save",
+        payload={"filename": filename, "record": record_payload},
+        timeout=6.0
+    )
+    if ivy_ok:
+        return True, f"매물 [{filename}] 아이비 서버 영구 보관 완료!", filename
+
+    if local_saved:
+        return True, f"매물 [{filename}] 보관 완료!", filename
+    return False, f"매물 저장 실패: {local_err or ivy_res.get('message', '알 수 없는 오류')}", ""
 
 
 def list_saved_listings() -> List[Dict[str, Any]]:
     """
     보관된 매물 전체 목록을 최신 수정일순으로 정렬하여 반환합니다.
+    (아이비 서버 영구 보관함이 연결되어 있으면 서버 목록을 최우선으로 불러옵니다.)
     """
+    ivy_ok, ivy_res = _ivy_storage_call("GET", "/storage/list", timeout=5.0)
+    if ivy_ok and isinstance(ivy_res.get("records"), list):
+        return ivy_res["records"]
+
     ensure_storage_dir()
     records = []
 
@@ -210,8 +306,12 @@ def list_saved_listings() -> List[Dict[str, Any]]:
 
 def load_listing_record(filename: str) -> Optional[Dict[str, Any]]:
     """
-    지정된 파일명의 매물 전체 데이터를 읽어옵니다.
+    지정된 파일명의 매물 전체 데이터를 읽어옵니다. (아이비 서버 우선 -> 로컬 폴백)
     """
+    ivy_ok, ivy_res = _ivy_storage_call("GET", "/storage/get", params={"filename": filename}, timeout=5.0)
+    if ivy_ok and isinstance(ivy_res.get("record"), dict):
+        return ivy_res["record"]
+
     ensure_storage_dir()
     fp = os.path.join(STORAGE_DIR, filename)
     if not os.path.exists(fp):
@@ -226,49 +326,78 @@ def load_listing_record(filename: str) -> Optional[Dict[str, Any]]:
 
 def delete_listing_record(filename: str) -> Tuple[bool, str]:
     """
-    보관된 매물 파일을 안전하게 삭제합니다.
+    보관된 매물 파일을 안전하게 삭제합니다. (아이비 서버 + 로컬 동시 정리)
     """
+    ivy_ok, _ = _ivy_storage_call("POST", "/storage/delete", payload={"filename": filename}, timeout=5.0)
+
     ensure_storage_dir()
     fp = os.path.join(STORAGE_DIR, filename)
-    if not os.path.exists(fp):
-        return False, "삭제할 파일이 존재하지 않습니다."
+    local_deleted = False
+    if os.path.exists(fp):
+        try:
+            os.remove(fp)
+            local_deleted = True
+        except Exception as e:
+            if not ivy_ok:
+                return False, f"삭제 실패: {e}"
 
-    try:
-        os.remove(fp)
+    if ivy_ok or local_deleted:
         return True, f"매물 [{filename}] 삭제 완료!"
-    except Exception as e:
-        return False, f"삭제 실패: {e}"
+    return False, "삭제할 파일이 존재하지 않습니다."
 
 
 def update_listing_status(filename: str, new_status: str) -> bool:
     """
-    매물 상태(진행중 / 거래완료 / 보류)를 업데이트합니다.
+    매물 상태(진행중 / 거래완료 / 보류)를 업데이트합니다. (아이비 서버 + 로컬 동시 반영)
     """
-    data = load_listing_record(filename)
-    if not data:
-        return False
-    data["status"] = new_status
+    ivy_ok, _ = _ivy_storage_call(
+        "POST",
+        "/storage/status",
+        payload={"filename": filename, "status": new_status},
+        timeout=5.0
+    )
+
+    ensure_storage_dir()
     fp = os.path.join(STORAGE_DIR, filename)
-    try:
-        with open(fp, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-        return True
-    except Exception:
-        return False
+    local_ok = False
+    if os.path.exists(fp):
+        try:
+            with open(fp, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            data["status"] = new_status
+            with open(fp, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            local_ok = True
+        except Exception:
+            pass
+    return bool(ivy_ok or local_ok)
 
 
 def create_backup_zip_bytes() -> bytes:
     """
-    보관함의 모든 JSON 파일을 하나의 ZIP 압축 바이너리로 내보냅니다. (클라우드 백업용)
+    보관함의 모든 JSON 파일을 하나의 ZIP 압축 바이너리로 내보냅니다. (아이비 서버 + 로컬 지원)
     """
-    ensure_storage_dir()
     mem_zip = io.BytesIO()
+    written = set()
 
     with zipfile.ZipFile(mem_zip, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+        ivy_ok, ivy_res = _ivy_storage_call("GET", "/storage/list", timeout=5.0)
+        if ivy_ok and isinstance(ivy_res.get("records"), list):
+            for rec_meta in ivy_res["records"]:
+                fn = rec_meta.get("filename", "")
+                if not fn or fn in written:
+                    continue
+                full_rec = load_listing_record(fn)
+                if full_rec:
+                    zf.writestr(fn, json.dumps(full_rec, ensure_ascii=False, indent=2).encode("utf-8"))
+                    written.add(fn)
+
+        ensure_storage_dir()
         for fn in os.listdir(STORAGE_DIR):
-            if fn.endswith(".json"):
+            if fn.endswith(".json") and fn not in written:
                 fp = os.path.join(STORAGE_DIR, fn)
                 zf.write(fp, arcname=fn)
+                written.add(fn)
 
     mem_zip.seek(0)
     return mem_zip.getvalue()
@@ -276,11 +405,17 @@ def create_backup_zip_bytes() -> bytes:
 
 def restore_from_zip_or_json(file_bytes: bytes, filename: str) -> Tuple[int, str]:
     """
-    업로드된 ZIP 또는 JSON 파일로부터 보관함을 복원합니다.
+    업로드된 ZIP 또는 JSON 파일로부터 보관함을 복원합니다. (로컬 + 아이비 서버 동시 복원)
     - 반환: (복원된 매물 개수, 안내메시지)
     """
     ensure_storage_dir()
     restored_count = 0
+
+    def _save_restored_item(target_name: str, parsed_obj: dict):
+        target_path = os.path.join(STORAGE_DIR, target_name)
+        with open(target_path, "w", encoding="utf-8") as f:
+            json.dump(parsed_obj, f, ensure_ascii=False, indent=2)
+        _ivy_storage_call("POST", "/storage/save", payload={"filename": target_name, "record": parsed_obj}, timeout=5.0)
 
     if filename.endswith(".zip"):
         try:
@@ -289,13 +424,10 @@ def restore_from_zip_or_json(file_bytes: bytes, filename: str) -> Tuple[int, str
                 for member in zf.namelist():
                     if member.endswith(".json") and not member.startswith("__MACOSX"):
                         extracted_bytes = zf.read(member)
-                        # JSON 형식 유효성 검증
                         try:
                             parsed = json.loads(extracted_bytes.decode("utf-8"))
                             target_name = os.path.basename(member)
-                            target_path = os.path.join(STORAGE_DIR, target_name)
-                            with open(target_path, "w", encoding="utf-8") as f:
-                                json.dump(parsed, f, ensure_ascii=False, indent=2)
+                            _save_restored_item(target_name, parsed)
                             restored_count += 1
                         except Exception:
                             continue
@@ -307,9 +439,7 @@ def restore_from_zip_or_json(file_bytes: bytes, filename: str) -> Tuple[int, str
         try:
             parsed = json.loads(file_bytes.decode("utf-8"))
             target_name = os.path.basename(filename)
-            target_path = os.path.join(STORAGE_DIR, target_name)
-            with open(target_path, "w", encoding="utf-8") as f:
-                json.dump(parsed, f, ensure_ascii=False, indent=2)
+            _save_restored_item(target_name, parsed)
             return 1, f"매물 파일 [{target_name}] 1건이 성공적으로 복원되었습니다."
         except Exception as e:
             return 0, f"JSON 파일 복원 중 오류 발생: {e}"
@@ -489,17 +619,36 @@ def render_tab_storage(safe_set_fn, queue_update_fn):
     """
     import streamlit as st
 
-    st.markdown("""
-    <div style="background-color: #F8F9FB; border-left: 4px solid #3182CE; padding: 14px 18px; border-radius: 8px; margin-bottom: 20px;">
+    # 아이비 서버 영구 보관함 연결 상태 실시간 표시
+    ivy_connected, ivy_status_msg = check_ivy_storage_status()
+    if ivy_connected:
+        status_pill = f"<div style='margin-top:8px; display:inline-block; background:#DCFCE7; border:1px solid #86EFAC; color:#166534; font-size:12.5px; font-weight:700; padding:4px 12px; border-radius:14px;'>🟢 {ivy_status_msg} — 앱 재시작·업데이트 후에도 영구 보존됩니다</div>"
+    else:
+        status_pill = f"<div style='margin-top:8px; display:inline-block; background:#FEF9C3; border:1px solid #FDE047; color:#854D0E; font-size:12.5px; font-weight:700; padding:4px 12px; border-radius:14px;'>🟡 {ivy_status_msg}</div>"
+
+    st.markdown(f"""
+    <div style="background-color: #F8F9FB; border-left: 4px solid #3182CE; padding: 14px 18px; border-radius: 8px; margin-bottom: 16px;">
         <span style="font-size: 16px; font-weight: 800; color: #1A365D;">
             📁 참좋은 매물 보관함 (썸네일 · 창문부착용 · 중개대상물정보 일괄 보관)
         </span><br/>
         <span style="font-size: 13.5px; color: #4A5568; line-height: 1.6;">
             현재 작업 중인 <b>썸네일 설정, 창문부착용 A4 포스터, 중개대상물 16대 점검표</b> 데이터를 
-            <code>작성일자_매물번호_매물종류.json</code> 형식으로 안전하게 영구 보관하고, 언제든 1초 만에 불러오거나 삭제·관리할 수 있습니다.
-        </span>
+            <code>매물종류_매물번호_작성일자.json</code> 형식으로 안전하게 영구 보관하고, 언제든 1초 만에 불러오거나 삭제·관리할 수 있습니다.
+        </span><br/>
+        {status_pill}
     </div>
     """, unsafe_allow_html=True)
+
+    # 저장/삭제/상태변경 직후에도 알림 메시지가 사라지지 않고 보관함 탭이 유지되도록 표시
+    flash_msg = st.session_state.pop("_storage_flash_msg", None)
+    if flash_msg:
+        st.success(flash_msg)
+
+    def _rerun_stay_in_storage(msg_text: str):
+        st.session_state["_storage_flash_msg"] = msg_text
+        st.session_state["_override_main_tab"] = "📁 매물보관함"
+        st.session_state["_restore_tab_target"] = {"main": "매물보관함", "sub": ""}
+        st.rerun()
 
     tab_save, tab_list, tab_backup = st.tabs([
         "💾 현재 매물 보관하기",
@@ -598,8 +747,7 @@ def render_tab_storage(safe_set_fn, queue_update_fn):
                 custom_date_str=input_date.strip()
             )
             if ok:
-                st.success(f"🎉 {msg}")
-                st.rerun()
+                _rerun_stay_in_storage(f"🎉 {msg}")
             else:
                 st.error(f"⚠️ {msg}")
 
@@ -682,14 +830,13 @@ def render_tab_storage(safe_set_fn, queue_update_fn):
                         btn_label = "🔴 거래완료 처리" if item["status"] == "진행중" else "🟢 진행중으로 변경"
                         if st.button(btn_label, key=f"btn_toggle_{idx}_{fn}", use_container_width=True):
                             update_listing_status(fn, next_status)
-                            st.rerun()
+                            _rerun_stay_in_storage(f"✅ [{fn}] 상태가 '{next_status}'(으)로 변경되었습니다.")
 
                     with c_act3:
                         if st.button("🗑️ 삭제", key=f"btn_del_{idx}_{fn}", use_container_width=True):
                             d_ok, d_msg = delete_listing_record(fn)
                             if d_ok:
-                                st.success(d_msg)
-                                st.rerun()
+                                _rerun_stay_in_storage(f"🗑️ {d_msg}")
                             else:
                                 st.error(d_msg)
 
@@ -747,8 +894,7 @@ def render_tab_storage(safe_set_fn, queue_update_fn):
                     b_bytes = up_backup.read()
                     cnt, r_msg = restore_from_zip_or_json(b_bytes, up_backup.name)
                     if cnt > 0:
-                        st.success(f"🎉 {r_msg}")
-                        st.rerun()
+                        _rerun_stay_in_storage(f"🎉 {r_msg}")
                     else:
                         st.error(f"⚠️ {r_msg}")
 
@@ -972,8 +1118,8 @@ def render_quick_save_bar(prop_type: str, key_prefix: str, custom_title: str = N
                 custom_date_str=today_str
             )
             if s_ok:
-                st.success(f"🎉 [{s_fn}] {mode_label}가 보관함에 안전하게 저장되었습니다! (상단 '📁 매물보관함'에서 언제든 1초 복원 가능)")
-                st.rerun()
+                st.toast(f"🎉 {s_msg}", icon="💾")
+                st.success(f"🎉 {s_msg} (상단 '📁 매물보관함'에서 언제든 1초 만에 불러올 수 있습니다!)")
             else:
                 st.error(f"⚠️ {s_msg}")
 
