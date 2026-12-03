@@ -65,13 +65,24 @@ def _normalize_sa_dict(raw: Any) -> Optional[Dict[str, Any]]:
     if not raw:
         return None
     if isinstance(raw, str):
-        s = raw.strip()
+        s = raw.strip().lstrip("\ufeff")
         if not s:
             return None
+        data = None
+        # 1차: strict=False로 파싱 (TOML """ 큰따옴표 사용 시 \n이 실제 줄바꿈으로 풀린 경우도 자동 복구)
         try:
-            data = json.loads(s)
+            data = json.loads(s, strict=False)
         except Exception:
-            return None
+            # 2차: 앞뒤에 안내 문구 등이 섞여 있는 경우 첫 '{' ~ 마지막 '}' 구간만 추출해 재시도
+            start_i = s.find("{")
+            end_i = s.rfind("}")
+            if start_i != -1 and end_i > start_i:
+                try:
+                    data = json.loads(s[start_i:end_i + 1], strict=False)
+                except Exception:
+                    return None
+            else:
+                return None
     else:
         try:
             data = dict(raw)
@@ -88,6 +99,21 @@ def _normalize_sa_dict(raw: Any) -> Optional[Dict[str, Any]]:
     return data
 
 
+def _find_secret_ci(secrets_obj: Any, candidate_keys: Tuple[str, ...]) -> Any:
+    """대소문자 및 앞뒤 공백을 무시하고 st.secrets에서 키 값을 찾습니다."""
+    try:
+        key_map = {str(k).strip().lower(): k for k in secrets_obj.keys()}
+    except Exception:
+        key_map = {}
+    for ck in candidate_keys:
+        if ck in secrets_obj:
+            return secrets_obj[ck]
+        real_k = key_map.get(ck.lower())
+        if real_k is not None:
+            return secrets_obj[real_k]
+    return None
+
+
 def load_gsheet_config() -> Tuple[str, str, Optional[Dict[str, Any]]]:
     """
     Streamlit Secrets, 환경변수, 로컬 파일에서 구글 시트 URL/ID와 서비스 계정 정보를 로드합니다.
@@ -102,23 +128,38 @@ def load_gsheet_config() -> Tuple[str, str, Optional[Dict[str, Any]]]:
         import streamlit as st
         if hasattr(st, "secrets"):
             if not raw_url:
-                raw_url = str(
-                    st.secrets.get("GOOGLE_SHEET_URL", "")
-                    or st.secrets.get("GOOGLE_SHEET_ID", "")
-                ).strip()
+                v_url = _find_secret_ci(st.secrets, ("GOOGLE_SHEET_URL", "GOOGLE_SHEET_ID", "GSHEET_URL"))
+                if v_url:
+                    raw_url = str(v_url).strip()
 
             if not sa_dict:
-                for sec_key in ("gcp_service_account", "google_service_account", "GCP_SERVICE_ACCOUNT"):
-                    if sec_key in st.secrets:
-                        sa_dict = _normalize_sa_dict(st.secrets[sec_key])
-                        if sa_dict:
-                            break
+                v_sa = _find_secret_ci(
+                    st.secrets,
+                    (
+                        "gcp_service_account",
+                        "google_service_account",
+                        "GCP_SERVICE_ACCOUNT",
+                        "GCP_SERVICE_ACCOUNT_JSON",
+                        "GOOGLE_CREDENTIALS_JSON",
+                        "GOOGLE_SERVICE_ACCOUNT_JSON",
+                        "SERVICE_ACCOUNT_JSON",
+                    ),
+                )
+                if v_sa is not None:
+                    sa_dict = _normalize_sa_dict(v_sa)
+
+            # 혹시 사용자가 [gcp_service_account] 대신 다른 섹션 이름이나 문자열 키로 넣었더라도
+            # 내부에 client_email + private_key가 있으면 자동 인식
             if not sa_dict:
-                for str_key in ("GCP_SERVICE_ACCOUNT_JSON", "GOOGLE_CREDENTIALS_JSON"):
-                    if str_key in st.secrets:
-                        sa_dict = _normalize_sa_dict(st.secrets[str_key])
-                        if sa_dict:
+                try:
+                    for k in st.secrets.keys():
+                        val = st.secrets[k]
+                        cand = _normalize_sa_dict(val)
+                        if cand:
+                            sa_dict = cand
                             break
+                except Exception:
+                    pass
     except Exception:
         pass
 
@@ -184,6 +225,43 @@ def _get_worksheet():
     return ws
 
 
+def _diagnose_missing_sa() -> str:
+    """비밀 값을 절대 노출하지 않고 Secrets의 서비스 계정 JSON 형식 오류 원인만 진단합니다."""
+    try:
+        import streamlit as st
+        if not hasattr(st, "secrets"):
+            return "구글 서비스 계정 키(GCP_SERVICE_ACCOUNT_JSON) 미설정"
+        raw_val = _find_secret_ci(
+            st.secrets,
+            (
+                "GCP_SERVICE_ACCOUNT_JSON",
+                "GOOGLE_CREDENTIALS_JSON",
+                "GOOGLE_SERVICE_ACCOUNT_JSON",
+                "SERVICE_ACCOUNT_JSON",
+                "gcp_service_account",
+                "google_service_account",
+            ),
+        )
+        if raw_val is None:
+            return "구글 서비스 계정 키(GCP_SERVICE_ACCOUNT_JSON) 미설정"
+        if isinstance(raw_val, str):
+            s = raw_val.strip()
+            if not s:
+                return "GCP_SERVICE_ACCOUNT_JSON 값이 비어 있습니다."
+            start_i, end_i = s.find("{"), s.rfind("}")
+            if start_i == -1 or end_i <= start_i:
+                return "GCP_SERVICE_ACCOUNT_JSON 안에 '{ ... }' 중괄호 JSON이 완전하지 않습니다. 1~13줄 전체를 다시 붙여넣어 주세요."
+            try:
+                obj = json.loads(s[start_i:end_i + 1], strict=False)
+                if not isinstance(obj, dict) or not obj.get("client_email") or not obj.get("private_key"):
+                    return "GCP_SERVICE_ACCOUNT_JSON 안에 client_email 또는 private_key 항목이 빠져 있습니다."
+            except Exception as je:
+                return f"GCP_SERVICE_ACCOUNT_JSON 형식 오류 ({je.msg if hasattr(je, 'msg') else type(je).__name__}) — 1~13줄 전체를 다시 복사해 붙여넣어 주세요."
+        return "구글 서비스 계정 키(GCP_SERVICE_ACCOUNT_JSON) 형식을 다시 확인해 주세요."
+    except Exception:
+        return "구글 서비스 계정 키(gcp_service_account) 미설정"
+
+
 def check_gsheet_connection() -> Tuple[bool, str, str]:
     """
     구글 시트 연결 상태를 점검합니다.
@@ -196,7 +274,7 @@ def check_gsheet_connection() -> Tuple[bool, str, str]:
     if not sa_dict and not sheet_id:
         return False, "구글 시트 미설정 (Streamlit Secrets에 서비스 계정과 시트 주소를 등록해 주세요)", ""
     if not sa_dict:
-        return False, "구글 서비스 계정 키(gcp_service_account) 미설정", sheet_url
+        return False, _diagnose_missing_sa(), sheet_url
     if not sheet_id:
         return False, "구글 시트 주소(GOOGLE_SHEET_URL) 미설정", ""
 
