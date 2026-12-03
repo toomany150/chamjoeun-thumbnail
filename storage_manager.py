@@ -27,8 +27,23 @@ try:
 except ImportError:
     requests = None
 
+try:
+    import gsheet_storage
+except ImportError:
+    gsheet_storage = None
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STORAGE_DIR = os.path.join(BASE_DIR, "saved_records")
+
+
+def _is_remote_storage_allowed() -> bool:
+    """단위 테스트에서 STORAGE_DIR을 임시 디렉토리로 덮어쓴 경우 원격 저장소 호출을 차단하여 테스트를 격리합니다."""
+    default_dir = os.path.join(BASE_DIR, "saved_records")
+    return os.path.abspath(STORAGE_DIR) == os.path.abspath(default_dir)
+
+
+def _use_gsheet() -> bool:
+    return bool(_is_remote_storage_allowed() and gsheet_storage is not None and gsheet_storage.is_gsheet_configured())
 
 # 매물 종류 영문 -> 한글 라벨 매핑
 PROP_TYPE_LABELS = {
@@ -238,7 +253,13 @@ def save_listing_record(
     except Exception as e:
         local_err = str(e)
 
-    # 아이비 서버 영구 보관함 동시 저장 (설정되어 있고 /storage/save 활성 시 100% 영구 보관)
+    # 1순위: 구글 드라이브(구글 시트) 영구 보관함 저장
+    if _use_gsheet():
+        gs_ok, gs_msg = gsheet_storage.gsheet_save_record(filename, record_payload)
+        if gs_ok:
+            return True, gs_msg, filename
+
+    # 2순위: 아이비 서버 영구 보관함 동시 저장
     ivy_ok, ivy_res = _ivy_storage_call(
         "POST",
         "/storage/save",
@@ -256,8 +277,13 @@ def save_listing_record(
 def list_saved_listings() -> List[Dict[str, Any]]:
     """
     보관된 매물 전체 목록을 최신 수정일순으로 정렬하여 반환합니다.
-    (아이비 서버 영구 보관함이 연결되어 있으면 서버 목록을 최우선으로 불러옵니다.)
+    (1순위: 구글 시트 영구 보관함 -> 2순위: 아이비 서버 -> 3순위: 로컬 폴더)
     """
+    if _use_gsheet():
+        gs_ok, gs_recs = gsheet_storage.gsheet_list_records()
+        if gs_ok:
+            return gs_recs
+
     ivy_ok, ivy_res = _ivy_storage_call("GET", "/storage/list", timeout=5.0)
     if ivy_ok and isinstance(ivy_res.get("records"), list):
         return ivy_res["records"]
@@ -306,8 +332,13 @@ def list_saved_listings() -> List[Dict[str, Any]]:
 
 def load_listing_record(filename: str) -> Optional[Dict[str, Any]]:
     """
-    지정된 파일명의 매물 전체 데이터를 읽어옵니다. (아이비 서버 우선 -> 로컬 폴백)
+    지정된 파일명의 매물 전체 데이터를 읽어옵니다. (1순위: 구글 시트 -> 2순위: 아이비 서버 -> 3순위: 로컬)
     """
+    if _use_gsheet():
+        gs_ok, gs_rec = gsheet_storage.gsheet_load_record(filename)
+        if gs_ok and isinstance(gs_rec, dict):
+            return gs_rec
+
     ivy_ok, ivy_res = _ivy_storage_call("GET", "/storage/get", params={"filename": filename}, timeout=5.0)
     if ivy_ok and isinstance(ivy_res.get("record"), dict):
         return ivy_res["record"]
@@ -326,8 +357,12 @@ def load_listing_record(filename: str) -> Optional[Dict[str, Any]]:
 
 def delete_listing_record(filename: str) -> Tuple[bool, str]:
     """
-    보관된 매물 파일을 안전하게 삭제합니다. (아이비 서버 + 로컬 동시 정리)
+    보관된 매물 파일을 안전하게 삭제합니다. (구글 시트 + 아이비 서버 + 로컬 동시 정리)
     """
+    gs_ok = False
+    if _use_gsheet():
+        gs_ok, _ = gsheet_storage.gsheet_delete_record(filename)
+
     ivy_ok, _ = _ivy_storage_call("POST", "/storage/delete", payload={"filename": filename}, timeout=5.0)
 
     ensure_storage_dir()
@@ -338,18 +373,22 @@ def delete_listing_record(filename: str) -> Tuple[bool, str]:
             os.remove(fp)
             local_deleted = True
         except Exception as e:
-            if not ivy_ok:
+            if not (gs_ok or ivy_ok):
                 return False, f"삭제 실패: {e}"
 
-    if ivy_ok or local_deleted:
+    if gs_ok or ivy_ok or local_deleted:
         return True, f"매물 [{filename}] 삭제 완료!"
     return False, "삭제할 파일이 존재하지 않습니다."
 
 
 def update_listing_status(filename: str, new_status: str) -> bool:
     """
-    매물 상태(진행중 / 거래완료 / 보류)를 업데이트합니다. (아이비 서버 + 로컬 동시 반영)
+    매물 상태(진행중 / 거래완료 / 보류)를 업데이트합니다. (구글 시트 + 아이비 서버 + 로컬 동시 반영)
     """
+    gs_ok = False
+    if _use_gsheet():
+        gs_ok, _ = gsheet_storage.gsheet_update_status(filename, new_status)
+
     ivy_ok, _ = _ivy_storage_call(
         "POST",
         "/storage/status",
@@ -370,17 +409,35 @@ def update_listing_status(filename: str, new_status: str) -> bool:
             local_ok = True
         except Exception:
             pass
-    return bool(ivy_ok or local_ok)
+    return bool(gs_ok or ivy_ok or local_ok)
 
 
-def create_backup_zip_bytes() -> bytes:
+def create_backup_zip_bytes(preloaded_records: Optional[List[Dict[str, Any]]] = None) -> bytes:
     """
-    보관함의 모든 JSON 파일을 하나의 ZIP 압축 바이너리로 내보냅니다. (아이비 서버 + 로컬 지원)
+    보관함의 모든 JSON 파일을 하나의 ZIP 압축 바이너리로 내보냅니다. (구글 시트 + 아이비 서버 + 로컬 지원)
     """
     mem_zip = io.BytesIO()
     written = set()
 
     with zipfile.ZipFile(mem_zip, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+        used_preloaded = False
+        if preloaded_records:
+            for item in preloaded_records:
+                fn = item.get("filename", "")
+                raw_rec = item.get("_raw_record")
+                if fn and isinstance(raw_rec, dict) and fn not in written:
+                    zf.writestr(fn, json.dumps(raw_rec, ensure_ascii=False, indent=2).encode("utf-8"))
+                    written.add(fn)
+                    used_preloaded = True
+
+        if not used_preloaded and _use_gsheet():
+            gs_ok, gs_all = gsheet_storage.gsheet_export_all_records()
+            if gs_ok:
+                for fn, rec_obj in gs_all:
+                    if fn and fn not in written:
+                        zf.writestr(fn, json.dumps(rec_obj, ensure_ascii=False, indent=2).encode("utf-8"))
+                        written.add(fn)
+
         ivy_ok, ivy_res = _ivy_storage_call("GET", "/storage/list", timeout=5.0)
         if ivy_ok and isinstance(ivy_res.get("records"), list):
             for rec_meta in ivy_res["records"]:
@@ -415,6 +472,8 @@ def restore_from_zip_or_json(file_bytes: bytes, filename: str) -> Tuple[int, str
         target_path = os.path.join(STORAGE_DIR, target_name)
         with open(target_path, "w", encoding="utf-8") as f:
             json.dump(parsed_obj, f, ensure_ascii=False, indent=2)
+        if _use_gsheet():
+            gsheet_storage.gsheet_save_record(target_name, parsed_obj)
         _ivy_storage_call("POST", "/storage/save", payload={"filename": target_name, "record": parsed_obj}, timeout=5.0)
 
     if filename.endswith(".zip"):
@@ -619,12 +678,22 @@ def render_tab_storage(safe_set_fn, queue_update_fn):
     """
     import streamlit as st
 
-    # 아이비 서버 영구 보관함 연결 상태 실시간 표시
-    ivy_connected, ivy_status_msg = check_ivy_storage_status()
-    if ivy_connected:
-        status_pill = f"<div style='margin-top:8px; display:inline-block; background:#DCFCE7; border:1px solid #86EFAC; color:#166534; font-size:12.5px; font-weight:700; padding:4px 12px; border-radius:14px;'>🟢 {ivy_status_msg} — 앱 재시작·업데이트 후에도 영구 보존됩니다</div>"
+    # 영구 보관함 연결 상태 실시간 표시 (1순위: 구글 드라이브/구글 시트 -> 2순위: 아이비 서버 -> 3순위: 로컬)
+    gs_connected = False
+    gs_msg = ""
+    gs_url = ""
+    if gsheet_storage is not None:
+        gs_connected, gs_msg, gs_url = gsheet_storage.check_gsheet_connection()
+
+    if gs_connected:
+        sheet_link = f" &nbsp;<a href='{gs_url}' target='_blank' style='color:#15803D; text-decoration:underline; font-weight:800;'>📊 구글 시트 바로 열기 ↗</a>" if gs_url else ""
+        status_pill = f"<div style='margin-top:8px; display:inline-block; background:#DCFCE7; border:1px solid #86EFAC; color:#166534; font-size:12.5px; font-weight:700; padding:5px 12px; border-radius:14px;'>🟢 {gs_msg} — 앱 재시작·업데이트 후에도 100% 영구 보존됩니다{sheet_link}</div>"
     else:
-        status_pill = f"<div style='margin-top:8px; display:inline-block; background:#FEF9C3; border:1px solid #FDE047; color:#854D0E; font-size:12.5px; font-weight:700; padding:4px 12px; border-radius:14px;'>🟡 {ivy_status_msg}</div>"
+        ivy_connected, ivy_status_msg = check_ivy_storage_status()
+        if ivy_connected:
+            status_pill = f"<div style='margin-top:8px; display:inline-block; background:#DCFCE7; border:1px solid #86EFAC; color:#166534; font-size:12.5px; font-weight:700; padding:5px 12px; border-radius:14px;'>🟢 {ivy_status_msg}</div>"
+        else:
+            status_pill = f"<div style='margin-top:8px; display:inline-block; background:#FEF9C3; border:1px solid #FDE047; color:#854D0E; font-size:12.5px; font-weight:700; padding:5px 12px; border-radius:14px;'>🟡 {gs_msg or ivy_status_msg}</div>"
 
     st.markdown(f"""
     <div style="background-color: #F8F9FB; border-left: 4px solid #3182CE; padding: 14px 18px; border-radius: 8px; margin-bottom: 16px;">
@@ -638,6 +707,22 @@ def render_tab_storage(safe_set_fn, queue_update_fn):
         {status_pill}
     </div>
     """, unsafe_allow_html=True)
+
+    if not gs_connected:
+        with st.expander("⚙️ 구글 드라이브(구글 시트) 영구 보관함 1분 연동 방법 보기", expanded=False):
+            st.markdown("""
+            **딱 3단계만 하시면 매물보관함이 대표님 구글 드라이브(구글 시트)에 영구 저장됩니다!**
+            1. **구글 드라이브**에서 새 **Google 스프레드시트**를 1개 만들고(예: `참좋은부동산_매물보관함`), 우측 상단 **[공유]**를 눌러 대표님의 구글 서비스 계정 이메일(`property-bot@...iam.gserviceaccount.com`)을 **편집자**로 초대합니다.
+            2. 그 구글 시트의 주소창 URL을 복사합니다.
+            3. **Streamlit Cloud** → 앱 우측 하단 **`Manage app`** → 점 세 개(`⋮`) → **`Settings`** → **`Secrets`**에 아래 2가지를 추가하고 **Save**를 누릅니다:
+            ```toml
+            GOOGLE_SHEET_URL = "https://docs.google.com/spreadsheets/d/복사한시트주소/edit"
+
+            GCP_SERVICE_ACCOUNT_JSON = '''
+            여기에 다운받으신 구글 서비스 계정 JSON 파일 전체 내용을 그대로 붙여넣기
+            '''
+            ```
+            """)
 
     # 저장/삭제/상태변경 직후에도 알림 메시지가 사라지지 않고 보관함 탭이 유지되도록 표시
     flash_msg = st.session_state.pop("_storage_flash_msg", None)
@@ -813,7 +898,7 @@ def render_tab_storage(safe_set_fn, queue_update_fn):
                     c_act1, c_act2, c_act3, c_act4 = st.columns([1.5, 1.2, 1, 1.2])
                     with c_act1:
                         if st.button(f"📂 이 매물 불러오기", key=f"btn_load_{idx}_{fn}", type="primary", use_container_width=True):
-                            full_rec = load_listing_record(fn)
+                            full_rec = item.get("_raw_record") or load_listing_record(fn)
                             if full_rec:
                                 target_tab_name = f"🏢 {full_rec.get('prop_type_label', '아파트')}"
                                 queue_update_fn(
@@ -842,7 +927,9 @@ def render_tab_storage(safe_set_fn, queue_update_fn):
 
                     with c_act4:
                         full_json_str = ""
-                        rec_raw = load_listing_record(fn)
+                        rec_raw = item.get("_raw_record")
+                        if rec_raw is None:
+                            rec_raw = load_listing_record(fn)
                         if rec_raw:
                             full_json_str = json.dumps(rec_raw, ensure_ascii=False, indent=2)
                         st.download_button(
@@ -870,7 +957,7 @@ def render_tab_storage(safe_set_fn, queue_update_fn):
         c_bk1, c_bk2 = st.columns(2)
         with c_bk1:
             st.markdown("##### 📥 1. 내 PC로 전체 매물 백업받기")
-            zip_bytes = create_backup_zip_bytes()
+            zip_bytes = create_backup_zip_bytes(preloaded_records=listings if gs_connected else None)
             today_zip_name = f"참좋은부동산_매물보관함_전체백업_{datetime.datetime.now().strftime('%Y%m%d_%H%M')}.zip"
             st.download_button(
                 label=f"📦 전체 매물 일괄 백업 다운로드 (.zip)",

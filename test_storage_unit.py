@@ -212,5 +212,126 @@ class TestStorageManager(unittest.TestCase):
             ivy_proxy.ProxyRequestHandler.auth_key = orig_key
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
+    def test_gsheet_storage_helpers_and_crud(self):
+        from unittest.mock import patch
+        import gsheet_storage as gs
+
+        # 1. URL & raw ID extraction
+        self.assertEqual(
+            gs._extract_sheet_id("https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit#gid=0"),
+            "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
+        )
+        self.assertEqual(
+            gs._extract_sheet_id("1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"),
+            "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
+        )
+        self.assertEqual(gs._extract_sheet_id("not-a-valid-id"), "")
+
+        # 2. Service account JSON normalization (including escaped \n in private_key)
+        sa_raw = json.dumps({
+            "type": "service_account",
+            "client_email": "property-bot@chamgood-personal.iam.gserviceaccount.com",
+            "private_key": "-----BEGIN PRIVATE KEY-----\\nABC\\n-----END PRIVATE KEY-----\\n",
+        })
+        sa_norm = gs._normalize_sa_dict(sa_raw)
+        self.assertIsNotNone(sa_norm)
+        self.assertEqual(sa_norm["client_email"], "property-bot@chamgood-personal.iam.gserviceaccount.com")
+        self.assertIn("\nABC\n", sa_norm["private_key"])
+        self.assertIsNone(gs._normalize_sa_dict("{invalid json"))
+
+        # 3. Mock in-memory gspread Worksheet (matching gspread v6 keyword signature)
+        class FakeWorksheet:
+            def __init__(self):
+                self.rows = [list(gs.SHEET_HEADERS)]
+
+            def col_values(self, col_idx):
+                return [r[col_idx - 1] if len(r) >= col_idx else "" for r in self.rows]
+
+            def row_values(self, row_idx):
+                return list(self.rows[row_idx - 1])
+
+            def get_all_values(self):
+                return [list(r) for r in self.rows]
+
+            def append_row(self, values, value_input_option="RAW"):
+                self.rows.append(list(values))
+
+            def update(self, values, range_name=None, **kwargs):
+                # Expects gspread v6 signature: values first or keyword args (values=..., range_name=...)
+                assert isinstance(values, list) and isinstance(values[0], list)
+                assert range_name and range_name.startswith("A")
+                row_num = int(range_name.split(":")[0][1:])
+                while len(self.rows) < row_num:
+                    self.rows.append([])
+                self.rows[row_num - 1] = list(values[0])
+
+            def delete_rows(self, row_idx):
+                del self.rows[row_idx - 1]
+
+        fake_ws = FakeWorksheet()
+        rec_payload = {
+            "version": "1.0",
+            "file_id": "아파트_2664012103_20261203",
+            "filename": "아파트_2664012103_20261203.json",
+            "saved_at": "2026-12-03 12:30:00",
+            "item_no": "2664012103",
+            "prop_type": "apt",
+            "prop_type_label": "아파트",
+            "status": "진행중",
+            "memo": "구글시트 테스트",
+            "summary": {
+                "main_title": "사상 중흥S-클래스",
+                "price_text": "5억 8천",
+                "location": "덕포동 795",
+                "trade_type": "매매",
+            },
+            "thumbnail_data": {"main_title": "사상 중흥S-클래스"},
+            "poster_data": {},
+            "ad_spec_data": {"ad_price_text": "5억 8,000만 원"},
+        }
+
+        with patch.object(gs, "_get_worksheet", return_value=fake_ws):
+            # Insert
+            ok, msg = gs.gsheet_save_record(rec_payload["filename"], rec_payload)
+            self.assertTrue(ok)
+            self.assertEqual(len(fake_ws.rows), 2)
+
+            # Update existing filename (should overwrite row 2, not append)
+            rec_payload_v2 = dict(rec_payload, memo="수정된 메모")
+            ok2, _ = gs.gsheet_save_record(rec_payload["filename"], rec_payload_v2)
+            self.assertTrue(ok2)
+            self.assertEqual(len(fake_ws.rows), 2)
+
+            # List records (must include _raw_record to avoid N+1 API calls)
+            l_ok, recs = gs.gsheet_list_records()
+            self.assertTrue(l_ok)
+            self.assertEqual(len(recs), 1)
+            self.assertEqual(recs[0]["memo"], "수정된 메모")
+            self.assertIn("_raw_record", recs[0])
+            self.assertEqual(recs[0]["_raw_record"]["item_no"], "2664012103")
+
+            # Load single record
+            g_ok, loaded = gs.gsheet_load_record(rec_payload["filename"])
+            self.assertTrue(g_ok)
+            self.assertEqual(loaded["memo"], "수정된 메모")
+
+            # Update status
+            s_ok, _ = gs.gsheet_update_status(rec_payload["filename"], "거래완료")
+            self.assertTrue(s_ok)
+            _, loaded_after = gs.gsheet_load_record(rec_payload["filename"])
+            self.assertEqual(loaded_after["status"], "거래완료")
+            self.assertEqual(fake_ws.rows[1][4], "거래완료")
+
+            # Export all
+            e_ok, exported = gs.gsheet_export_all_records()
+            self.assertTrue(e_ok)
+            self.assertEqual(len(exported), 1)
+            self.assertEqual(exported[0][0], rec_payload["filename"])
+
+            # Delete
+            d_ok, _ = gs.gsheet_delete_record(rec_payload["filename"])
+            self.assertTrue(d_ok)
+            self.assertEqual(len(fake_ws.rows), 1)
+
 if __name__ == "__main__":
     unittest.main()

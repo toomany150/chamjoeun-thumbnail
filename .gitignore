@@ -11,3 +11,6 @@ Gemini_Generated_Image_*.png
 *.log
 saved_records/*.json
 !saved_records/.gitkeep
+.streamlit/secrets.toml
+*service_account*.json
+*credentials*.json
