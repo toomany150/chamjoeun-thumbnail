@@ -1002,10 +1002,34 @@ def build_3in1_bundle_zip(prop_type: str, session_state: Any, item_no: str = Non
     clean_no = sanitize_filename_part(item_no or session_state.get(f"{prop_type}_item_no") or session_state.get("item_no") or "001")
     clean_type = sanitize_filename_part(type_label)
 
-    # 1. 썸네일 바이트 수집 (캐시 우선, 부재 시 온더플라이 렌더링)
+    # 1. 썸네일 바이트 수집 (캐시 우선, 부재 시 온더플라이 렌더링 · 고화질 JPG)
+    def _pil_to_jpg_bytes(pil_img) -> bytes:
+        from PIL import Image as _PILImage
+        if pil_img.mode in ("RGBA", "LA") or (pil_img.mode == "P" and "transparency" in pil_img.info):
+            rgba = pil_img.convert("RGBA")
+            bg = _PILImage.new("RGB", rgba.size, (255, 255, 255))
+            bg.paste(rgba, mask=rgba.split()[-1])
+            rgb_img = bg
+        elif pil_img.mode != "RGB":
+            rgb_img = pil_img.convert("RGB")
+        else:
+            rgb_img = pil_img
+        buf_j = io.BytesIO()
+        rgb_img.save(buf_j, format="JPEG", quality=95, subsampling=0, optimize=True)
+        return buf_j.getvalue()
+
     thumb_bytes = None
     if session_state.get(f"_bundle_thumb_bytes_{prop_type}"):
-        thumb_bytes = session_state[f"_bundle_thumb_bytes_{prop_type}"][0]
+        raw_thumb = session_state[f"_bundle_thumb_bytes_{prop_type}"][0]
+        # 캐시에 PNG 바이트가 남아있으면 자동으로 JPG로 변환
+        if isinstance(raw_thumb, (bytes, bytearray)) and raw_thumb[:8] == b"\x89PNG\r\n\x1a\n":
+            try:
+                from PIL import Image as _PILImage
+                thumb_bytes = _pil_to_jpg_bytes(_PILImage.open(io.BytesIO(raw_thumb)))
+            except Exception:
+                thumb_bytes = raw_thumb
+        else:
+            thumb_bytes = raw_thumb
     else:
         try:
             from thumbnail_generator import render_thumbnail, render_commercial_lease_thumbnail, render_commercial_sale_thumbnail
@@ -1051,9 +1075,7 @@ def build_3in1_bundle_zip(prop_type: str, session_state: Any, item_no: str = Non
                     trade_type=session_state.get("thumb_trade_type", "매매"),
                     price_text=session_state.get("thumb_price_text", "")
                 )
-            b = io.BytesIO()
-            img.save(b, format="PNG", quality=95)
-            thumb_bytes = b.getvalue()
+            thumb_bytes = _pil_to_jpg_bytes(img)
         except Exception:
             thumb_bytes = b""
 
@@ -1114,7 +1136,7 @@ def build_3in1_bundle_zip(prop_type: str, session_state: Any, item_no: str = Non
 
     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
         if thumb_bytes:
-            fn_thumb = "썸네일.png"
+            fn_thumb = "썸네일.jpg"
             zf.writestr(fn_thumb, thumb_bytes)
             file_list.append(fn_thumb)
         if poster_bytes:
@@ -1225,6 +1247,6 @@ def render_quick_save_bar(prop_type: str, key_prefix: str, custom_title: str = N
         )
 
     if has_img_html:
-        st.markdown("<div style='font-size:12px; color:#1E40AF; margin-top:4px;'>📌 <b>4종 일괄 다운로드 ZIP 포함 파일:</b> ① 썸네일 PNG + ② 창문부착용 A4 포스터 PNG + ③ 완성된 표(.html) + ④ 변환된 이미지(.html)</div>", unsafe_allow_html=True)
+        st.markdown("<div style='font-size:12px; color:#1E40AF; margin-top:4px;'>📌 <b>4종 일괄 다운로드 ZIP 포함 파일:</b> ① 썸네일 JPG + ② 창문부착용 A4 포스터 PNG + ③ 완성된 표(.html) + ④ 변환된 이미지(.html)</div>", unsafe_allow_html=True)
     else:
-        st.markdown("<div style='font-size:12px; color:#4B5563; margin-top:4px;'>📌 <b>3종 일괄 다운로드 ZIP 포함 파일:</b> ① 썸네일 PNG + ② 창문부착용 A4 포스터 PNG + ③ 완성된 표(.html) <span style='color:#2563EB;'>(※ 중개대상물표 옆 칸에 이미지를 올리시면 4종 세트로 자동 포함되어 일괄 다운로드됩니다!)</span></div>", unsafe_allow_html=True)
+        st.markdown("<div style='font-size:12px; color:#4B5563; margin-top:4px;'>📌 <b>3종 일괄 다운로드 ZIP 포함 파일:</b> ① 썸네일 JPG + ② 창문부착용 A4 포스터 PNG + ③ 완성된 표(.html) <span style='color:#2563EB;'>(※ 중개대상물표 옆 칸에 이미지를 올리시면 4종 세트로 자동 포함되어 일괄 다운로드됩니다!)</span></div>", unsafe_allow_html=True)

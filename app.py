@@ -1039,6 +1039,22 @@ def render_copy_button(text_to_copy: str, button_label: str, btn_id: str = "") -
     </div>
     """
 
+def _encode_image_to_jpg_bytes(img: Image.Image, quality: int = 95) -> bytes:
+    """PIL 이미지를 투명 배경 없이 선명한 고화질 JPG 바이트(4:4:4 subsampling=0)로 인코딩합니다."""
+    if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+        rgba = img.convert("RGBA")
+        bg = Image.new("RGB", rgba.size, (255, 255, 255))
+        bg.paste(rgba, mask=rgba.split()[-1])
+        rgb_img = bg
+    elif img.mode != "RGB":
+        rgb_img = img.convert("RGB")
+    else:
+        rgb_img = img
+    buf = io.BytesIO()
+    rgb_img.save(buf, format="JPEG", quality=quality, subsampling=0, optimize=True)
+    return buf.getvalue()
+
+
 def render_pc_save_button(file_bytes: bytes, filename: str, label: str, uid_key: str, bg_color: str = "#FF4B4B", text_color: str = "#FFFFFF") -> str:
     """
     썸네일 이미지 파일 저장 전용 컨트롤러:
@@ -1047,9 +1063,15 @@ def render_pc_save_button(file_bytes: bytes, filename: str, label: str, uid_key:
     """
     clean_name = re.sub(r'[\\/*?:"<>|\'\"]', '', filename).strip()
     if not clean_name:
-        clean_name = "thumbnail.png"
-    if not clean_name.lower().endswith(".png"):
+        clean_name = "thumbnail.jpg"
+    lower_name = clean_name.lower()
+    if lower_name.endswith((".jpg", ".jpeg")):
+        mime_type = "image/jpeg"
+    elif lower_name.endswith(".png"):
+        mime_type = "image/png"
+    else:
         clean_name += ".png"
+        mime_type = "image/png"
     
     clean_label = label.replace("(기본 다운로드)", "").strip()
     if not (clean_label.startswith("📥") or clean_label.startswith("💾") or clean_label.startswith("📂")):
@@ -1095,7 +1117,7 @@ def render_pc_save_button(file_bytes: bytes, filename: str, label: str, uid_key:
         label=clean_label,
         data=file_bytes,
         file_name=clean_name,
-        mime="image/png",
+        mime=mime_type,
         key=btn_dl_key,
         use_container_width=True,
         help="클릭하시면 이미지 파일이 PC에 즉시 다운로드 저장됩니다."
@@ -2954,14 +2976,12 @@ def render_tab_apt_thumb():
                     help="연락처를 넣으시면 창문 전단지에 '담당자 : 연락처' 강조 배지가 들어갑니다."
                 )
 
-        # 1. 썸네일 이미지 다운로드 바이트
-        img_byte_arr = io.BytesIO()
-        thumbnail_img.save(img_byte_arr, format="PNG", quality=98)
-        img_bytes = img_byte_arr.getvalue()
+        # 1. 썸네일 이미지 다운로드 바이트 (고화질 JPG)
+        img_bytes = _encode_image_to_jpg_bytes(thumbnail_img, quality=95)
 
         clean_title = re.sub(r'[^\w\s-]', '', (st.session_state.main_title or "매물")).strip().replace(" ", "_")
         clean_price = re.sub(r'[^\w\s-]', '', (st.session_state.thumb_price_text or "")).strip().replace(" ", "")
-        download_filename = f"부동산썸네일_{clean_title}_{st.session_state.thumb_trade_type}_{clean_price}.png"
+        download_filename = f"부동산썸네일_{clean_title}_{st.session_state.thumb_trade_type}_{clean_price}.jpg"
 
         st.session_state["_bundle_thumb_bytes_apt"] = (img_bytes, download_filename)
 
@@ -2971,7 +2991,7 @@ def render_tab_apt_thumb():
         render_pc_save_button(
             file_bytes=img_bytes,
             filename=download_filename,
-            label="💾 1080x1080 썸네일 저장",
+            label="💾 1080x1080 썸네일 저장 (.jpg)",
             uid_key="apt_thumb_down",
             bg_color="#FF4B4B",
             text_color="#FFFFFF"
@@ -3145,14 +3165,12 @@ def render_tab_house_thumb():
             with c_hf2:
                 st.text_input("📱 담당자 연락처 (창문 전단지용)", key="house_assistant_phone", value=st.session_state.get("house_assistant_phone", ""), placeholder="예: 010-9667-4201")
 
-        # 다운로드 바이트
-        h_thumb_io = io.BytesIO()
-        house_thumb_img.save(h_thumb_io, format="PNG", quality=98)
-        h_thumb_bytes = h_thumb_io.getvalue()
+        # 다운로드 바이트 (고화질 JPG)
+        h_thumb_bytes = _encode_image_to_jpg_bytes(house_thumb_img, quality=95)
 
         clean_h_title = re.sub(r'[^\w\s-]', '', (st.session_state.house_main_title or "주택")).strip().replace(" ", "_")
         clean_h_price = re.sub(r'[^\w\s-]', '', (st.session_state.house_price_text or "")).strip().replace(" ", "")
-        h_down_name = f"주택썸네일_{clean_h_title}_{st.session_state.house_trade_type}_{clean_h_price}.png"
+        h_down_name = f"주택썸네일_{clean_h_title}_{st.session_state.house_trade_type}_{clean_h_price}.jpg"
 
         st.session_state["_bundle_thumb_bytes_house"] = (h_thumb_bytes, h_down_name)
 
@@ -3162,7 +3180,7 @@ def render_tab_house_thumb():
         render_download_save_controller(
             file_bytes=h_thumb_bytes,
             default_filename=h_down_name,
-            label_download="📥 1080x1080 주택 썸네일 저장",
+            label_download="📥 1080x1080 주택 썸네일 저장 (.jpg)",
             key_prefix="house_thumb_down"
         )
 
@@ -3333,14 +3351,12 @@ def render_tab_comm_thumb():
                 with c_of2:
                     st.text_input("소장명 / 직책", key="comm_sale_broker")
 
-        # 1. 상가 썸네일 다운로드 바이트
-        img_byte_arr = io.BytesIO()
-        comm_thumb_img.save(img_byte_arr, format="PNG", quality=98)
-        img_bytes = img_byte_arr.getvalue()
+        # 1. 상가 썸네일 다운로드 바이트 (고화질 JPG)
+        img_bytes = _encode_image_to_jpg_bytes(comm_thumb_img, quality=95)
 
         mode_tag = "상가임차" if not is_sale_mode else "상가매매"
         comm_clean_title = re.sub(r'[^\w\s-]', '', (st.session_state.comm_lease_main_title if not is_sale_mode else st.session_state.comm_sale_main_sub)).strip().replace(" ", "_")
-        comm_filename = f"{mode_tag}_{comm_clean_title}.png"
+        comm_filename = f"{mode_tag}_{comm_clean_title}.jpg"
 
         st.session_state["_bundle_thumb_bytes_comm"] = (img_bytes, comm_filename)
 
@@ -3350,7 +3366,7 @@ def render_tab_comm_thumb():
         render_download_save_controller(
             file_bytes=img_bytes,
             default_filename=comm_filename,
-            label_download=f"📥 1080x1080 {mode_tag} 썸네일 저장",
+            label_download=f"📥 1080x1080 {mode_tag} 썸네일 저장 (.jpg)",
             key_prefix="comm_thumb_down"
         )
 
@@ -3525,14 +3541,12 @@ def render_tab_factory_thumb():
             with c_ff2:
                 st.text_input("📱 담당자 연락처 (창문 전단지용)", key="factory_assistant_phone", value=st.session_state.get("factory_assistant_phone", ""), placeholder="예: 010-9667-4201")
 
-        # 다운로드 바이트
-        f_thumb_io = io.BytesIO()
-        factory_thumb_img.save(f_thumb_io, format="PNG", quality=98)
-        f_thumb_bytes = f_thumb_io.getvalue()
+        # 다운로드 바이트 (고화질 JPG)
+        f_thumb_bytes = _encode_image_to_jpg_bytes(factory_thumb_img, quality=95)
 
         clean_f_title = re.sub(r'[^\w\s-]', '', (st.session_state.factory_main_title or "공장")).strip().replace(" ", "_")
         clean_f_price = re.sub(r'[^\w\s-]', '', (st.session_state.factory_price_text or "")).strip().replace(" ", "")
-        f_down_name = f"공장썸네일_{clean_f_title}_{st.session_state.factory_trade_type}_{clean_f_price}.png"
+        f_down_name = f"공장썸네일_{clean_f_title}_{st.session_state.factory_trade_type}_{clean_f_price}.jpg"
 
         st.session_state["_bundle_thumb_bytes_factory"] = (f_thumb_bytes, f_down_name)
 
@@ -3542,7 +3556,7 @@ def render_tab_factory_thumb():
         render_download_save_controller(
             file_bytes=f_thumb_bytes,
             default_filename=f_down_name,
-            label_download="📥 1080x1080 공장 썸네일 저장",
+            label_download="📥 1080x1080 공장 썸네일 저장 (.jpg)",
             key_prefix="factory_thumb_down"
         )
 

@@ -98,12 +98,16 @@ class TestStorageManager(unittest.TestCase):
         self.assertIsNotNone(sm.load_listing_record(fn))
 
     def test_build_3in1_bundle_zip(self):
+        import io, zipfile
+        from PIL import Image
+        png_buf = io.BytesIO()
+        Image.new("RGBA", (32, 32), (255, 128, 0, 255)).save(png_buf, format="PNG")
         fake_session = {
             "item_no": "2664012103",
             "main_title": "사상 중흥S-클래스",
             "thumb_trade_type": "매매",
             "thumb_price_text": "6억 7천",
-            "_bundle_thumb_bytes_apt": (b"FAKE_THUMB_PNG", "1_thumb.png"),
+            "_bundle_thumb_bytes_apt": (png_buf.getvalue(), "1_thumb.png"),
             "_bundle_poster_bytes_apt": (b"FAKE_POSTER_PNG", "2_poster.png"),
             "_bundle_html_bytes_apt": (b"<html>FAKE_TABLE</html>", "3_table.html"),
         }
@@ -111,11 +115,12 @@ class TestStorageManager(unittest.TestCase):
         self.assertIn("아파트_2664012103_결과물3종", zip_fn)
         self.assertEqual(len(file_list), 3)
 
-        # verify zip content
-        import io, zipfile
+        # verify zip content & real JPEG encoding (SOI marker FF D8 FF)
         zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
         namelist = zf.namelist()
-        self.assertEqual(namelist, ["썸네일.png", "창문부착용.png", "중개대상물정보.html"])
+        self.assertEqual(namelist, ["썸네일.jpg", "창문부착용.png", "중개대상물정보.html"])
+        thumb_out = zf.read("썸네일.jpg")
+        self.assertTrue(thumb_out.startswith(b"\xff\xd8\xff"))
 
     def test_ivy_proxy_storage_end_to_end(self):
         import shutil
