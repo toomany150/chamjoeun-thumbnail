@@ -115,10 +115,7 @@ class TestStorageManager(unittest.TestCase):
         import io, zipfile
         zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
         namelist = zf.namelist()
-        self.assertEqual(len(namelist), 3)
-        self.assertTrue(any("1_썸네일" in n for n in namelist))
-        self.assertTrue(any("2_창문부착용A4" in n for n in namelist))
-        self.assertTrue(any("3_중개대상물정보" in n for n in namelist))
+        self.assertEqual(namelist, ["썸네일.png", "창문부착용.png", "중개대상물정보.html"])
 
     def test_ivy_proxy_storage_end_to_end(self):
         import shutil

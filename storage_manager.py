@@ -1114,19 +1114,21 @@ def build_3in1_bundle_zip(prop_type: str, session_state: Any, item_no: str = Non
 
     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
         if thumb_bytes:
-            fn_thumb = f"1_썸네일_{clean_type}_{clean_no}.png"
+            fn_thumb = "썸네일.png"
             zf.writestr(fn_thumb, thumb_bytes)
             file_list.append(fn_thumb)
         if poster_bytes:
-            fn_poster = f"2_창문부착용A4_{clean_type}_{clean_no}.png"
+            fn_poster = "창문부착용.png"
             zf.writestr(fn_poster, poster_bytes)
             file_list.append(fn_poster)
         if html_bytes:
-            fn_html = "3_중개대상물정보.html"
+            fn_html = "중개대상물정보.html"
             zf.writestr(fn_html, html_bytes)
             file_list.append(fn_html)
         if img_html_bytes:
-            fn_img_html = f"4_{img_html_filename or '브리핑.html'}"
+            fn_img_html = img_html_filename or "브리핑.html"
+            if fn_img_html in file_list:
+                fn_img_html = "브리핑.html"
             zf.writestr(fn_img_html, img_html_bytes)
             file_list.append(fn_img_html)
 
