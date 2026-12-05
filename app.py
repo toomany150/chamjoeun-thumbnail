@@ -2319,6 +2319,31 @@ def clear_property_specs():
     safe_set_session_state("spec_line4", "즉시입주 협의가능")
     safe_set_session_state("spec_line5", "")
 
+def _sync_item_no_widgets(prop_type: str, new_no: str):
+    """신규 매물 크롤링/불러오기 시 썸네일·포스터·보관함·퀵세이브 바의 매물번호 위젯을 모두 즉시 동기화합니다."""
+    clean_no = str(new_no or "").strip()
+    if not clean_no:
+        return
+    if prop_type == "comm":
+        safe_set_session_state("comm_item_no", clean_no)
+        safe_set_session_state("poster_comm_item_no", clean_no)
+    elif prop_type == "house":
+        safe_set_session_state("house_item_no", clean_no)
+        safe_set_session_state("poster_house_item_no", clean_no)
+    elif prop_type == "factory":
+        safe_set_session_state("factory_item_no", clean_no)
+        safe_set_session_state("poster_factory_item_no", clean_no)
+    else:
+        safe_set_session_state("item_no", clean_no)
+        safe_set_session_state("poster_apt_item_no", clean_no)
+
+    safe_set_session_state("quick_save_item_no", clean_no)
+    safe_set_session_state("storage_input_item_no", clean_no)
+    for k in list(st.session_state.keys()):
+        if str(k).endswith("_qsave_no"):
+            safe_set_session_state(k, clean_no)
+
+
 def apply_crawled_or_doc_data(data: dict, clean_previous: bool = True):
     """크롤링 데이터 또는 공적서류 분석 데이터를 16대 점검항목 및 썸네일 세션에 일괄 주입합니다."""
     if not data:
@@ -2377,9 +2402,9 @@ def apply_crawled_or_doc_data(data: dict, clean_previous: bool = True):
     if data.get("deposit_sub"): safe_set_session_state("ad_deposit_sub", str(data["deposit_sub"]))
 
     # 2. 썸네일 탭 연동
-    if data.get("item_no"): safe_set_session_state("item_no", str(data["item_no"]))
-    elif data.get("article_no"): safe_set_session_state("item_no", str(data["article_no"]))
-    elif data.get("atclNo"): safe_set_session_state("item_no", str(data["atclNo"]))
+    crawled_no = str(data.get("item_no") or data.get("article_no") or data.get("atclNo") or "").strip()
+    if crawled_no:
+        _sync_item_no_widgets("apt", crawled_no)
     if data.get("main_title"): safe_set_session_state("main_title", str(data["main_title"]))
     if data.get("sub_title"): safe_set_session_state("sub_title", str(data["sub_title"]))
     if data.get("feature_text"): safe_set_session_state("feature_text", str(data["feature_text"]))
@@ -2407,6 +2432,9 @@ def apply_commercial_crawled_or_doc_data(data: dict):
         return
 
     # 1. 상가 필수 점검항목 적용
+    comm_crawled_no = str(data.get("item_no") or data.get("article_no") or data.get("atclNo") or "").strip()
+    if comm_crawled_no:
+        _sync_item_no_widgets("comm", comm_crawled_no)
     if data.get("location"):
         safe_set_session_state("comm_ad_location", str(data["location"]))
     if data.get("area_exclusive"):
@@ -2532,6 +2560,10 @@ if "_pending_state_action" in st.session_state and st.session_state["_pending_st
         apply_commercial_crawled_or_doc_data(pending_act["data"])
     elif act_type == "restore_listing":
         restore_listing_to_session(pending_act["data"], safe_set_session_state)
+        r_data = pending_act.get("data") or {}
+        r_no = str(r_data.get("item_no") or "").strip()
+        if r_no:
+            _sync_item_no_widgets(r_data.get("prop_type", "apt"), r_no)
     elif act_type == "clear_apt":
         clear_property_specs()
     elif act_type == "preset_apt":
@@ -2745,7 +2777,14 @@ def render_smart_autocomplete_console(target_prop_type="apt"):
             with c_qs1:
                 st.markdown(f"<div style='margin-top:28px;'>🏢 <b>종류:</b> <span style='color:#ED8936; font-weight:700;'>{p_label}</span></div>", unsafe_allow_html=True)
             with c_qs2:
-                q_def_no = str(st.session_state.get("item_no") or st.session_state.get(f"{target_prop_type}_item_no") or "001")
+                if target_prop_type == "apt":
+                    q_def_no = str(st.session_state.get("item_no") or st.session_state.get("poster_apt_item_no") or "001")
+                else:
+                    q_def_no = str(st.session_state.get(f"{target_prop_type}_item_no") or st.session_state.get(f"poster_{target_prop_type}_item_no") or st.session_state.get("item_no") or "001")
+                q_sync_sig = (target_prop_type, q_def_no)
+                if st.session_state.get("_last_quick_save_no_sig") != q_sync_sig:
+                    st.session_state["quick_save_item_no"] = q_def_no
+                    st.session_state["_last_quick_save_no_sig"] = q_sync_sig
                 q_item_no = st.text_input("보관할 매물번호 (또는 관리번호)", value=q_def_no, key="quick_save_item_no", placeholder="예: 2664012103")
             with c_qs3:
                 q_memo = st.text_input("간단 메모 (선택)", key="quick_save_memo", placeholder="예: 급매, 소유자 입주협의")

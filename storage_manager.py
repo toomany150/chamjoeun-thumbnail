@@ -780,6 +780,10 @@ def render_tab_storage(safe_set_fn, queue_update_fn):
             detected_item_no = str(st.session_state.get("factory_item_no") or st.session_state.get("poster_factory_item_no") or "F01")
 
         with c_s2:
+            st_sync_sig = (cur_prop_type, detected_item_no)
+            if st.session_state.get("_last_storage_no_sig") != st_sync_sig:
+                st.session_state["storage_input_item_no"] = detected_item_no
+                st.session_state["_last_storage_no_sig"] = st_sync_sig
             input_item_no = st.text_input(
                 "매물 번호 (네이버 번호 또는 관리번호)",
                 value=detected_item_no,
@@ -1203,7 +1207,13 @@ def render_quick_save_bar(prop_type: str, key_prefix: str, custom_title: str = N
 
     c_qb1, c_qb2, c_qb3 = st.columns([1.1, 1.3, 1.4])
     with c_qb1:
-        cur_no = st.text_input("매물번호 확인/수정", value=auto_no, key=f"{key_prefix}_qsave_no", placeholder="매물번호")
+        qsave_key = f"{key_prefix}_qsave_no"
+        qsave_sig_key = f"_last_qsave_no_sig_{key_prefix}"
+        qsave_sig = (prop_type, auto_no)
+        if st.session_state.get(qsave_sig_key) != qsave_sig:
+            st.session_state[qsave_key] = auto_no
+            st.session_state[qsave_sig_key] = qsave_sig
+        cur_no = st.text_input("매물번호 확인/수정", value=auto_no, key=qsave_key, placeholder="매물번호")
     with c_qb2:
         cur_memo = st.text_input("간단 메모 (선택)", key=f"{key_prefix}_qsave_memo", placeholder="예: 급매, 소유자 통화완료")
 

@@ -135,5 +135,30 @@ class TestNaverCrawler(unittest.TestCase):
         self.assertNotIn("Npay", data.get("location", ""))
         self.assertNotIn("확인해보세요", data.get("main_title", ""))
 
+    def test_article_no_populated_in_clipboard_and_proxy_crawl(self):
+        from unittest.mock import patch, MagicMock
+        import naver_crawler as nc
+
+        # 1. 클립보드 텍스트에 매물번호 포함 시 자동 추출 검증
+        clip = "매물번호 2664012103\n사상 중흥S-클래스 105동\n매매 5억 8,000만원\n공급 111.42㎡ / 전용 79.85㎡, 25/36층"
+        parsed = parse_naver_clipboard_text(clip)
+        self.assertEqual(parsed.get("article_no"), "2664012103")
+        self.assertEqual(parsed.get("item_no"), "2664012103")
+
+        # 2. 아이비 프록시 응답에 item_no가 빠져있더라도 crawl_naver_article이 자동 주입
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "success": True,
+            "proxy_version": 2,
+            "data": {"main_title": "사상 중흥S-클래스", "price_text": "5억 8,000만 원"},
+        }
+        with patch.object(nc, "get_naver_proxy_config", return_value=("http://proxy.test:8000", "key")), \
+             patch.object(nc.requests, "get", return_value=mock_resp):
+            ok, _, c_data = nc.crawl_naver_article("https://fin.land.naver.com/articles/2664012103")
+            self.assertTrue(ok)
+            self.assertEqual(c_data.get("article_no"), "2664012103")
+            self.assertEqual(c_data.get("item_no"), "2664012103")
+
 if __name__ == "__main__":
     unittest.main()

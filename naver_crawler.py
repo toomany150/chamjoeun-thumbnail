@@ -385,6 +385,12 @@ def parse_naver_clipboard_text(text: str) -> Dict[str, Any]:
     res = {}
     lines = [line.strip() for line in text.split("\n") if line.strip()]
 
+    # 0. 매물번호 탐색 (예: 매물번호 2664012103, 매물번호: 2664012103, articles/2664012103)
+    art_m = re.search(r"(?:매물\s*번호|물건\s*번호|articleId|atclNo|articles/)\s*[:：=]?\s*(\d{8,12})", text, re.IGNORECASE)
+    if art_m:
+        res["article_no"] = art_m.group(1)
+        res["item_no"] = art_m.group(1)
+
     # 1. 거래 유형 및 가격 탐색
     # 예: 매매 6억 2,000 | 전세 2억 4,000 | 월세 5,000/120
     trade_match = re.search(r"(매매|전세|월세|단기임대)\s*([\d,억만원\s/]+)", text)
@@ -984,6 +990,9 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                 p_json = p_res.json()
                 if p_json.get("success") and p_json.get("data"):
                     p_data = p_json.get("data")
+                    if isinstance(p_data, dict):
+                        p_data["article_no"] = str(p_data.get("article_no") or article_no)
+                        p_data["item_no"] = str(p_data.get("item_no") or p_data["article_no"])
                     # 아이비 프록시 응답의 영문 방향 코드(ES/WS/EN/WN 등) 한글 자동 보정
                     if p_data.get("direction"):
                         p_data["direction"] = normalize_direction_kr(p_data["direction"])
@@ -1489,6 +1498,8 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
         if res_data.get("direction"):
             res_data["spec_line5"] = res_data["direction"]
 
+        res_data["article_no"] = str(article_no)
+        res_data["item_no"] = str(res_data.get("item_no") or article_no)
         return True, f"네이버 매물 [{article_no}] 크롤링 성공!", res_data
 
     # 만약 네이버 측의 봇 차단이나 유효하지 않은 매물 번호인 경우 원인별 정밀 진단 안내
