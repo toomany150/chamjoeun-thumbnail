@@ -1210,13 +1210,59 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                                 p_data["maintenance_detail"] = "관리규약 등에 따라 부과 (포함항목: 공용, 전기, 수도)"
                             else:
                                 p_data["maintenance_detail"] = "자체관리 (수도·전기·가스 실사용량 별도 부과)"
+                    # 구 아이비 프록시(proxy_version < 3)가 상가 소재지·건축물용도·사용승인일·화장실·입주가능일 등을 누락한 경우
+                    # fin.land.naver.com에서 누락 항목만 초고속(3초 제한) 보강 시도 (차단 시 무시하고 프록시 결과 그대로 반환)
+                    proxy_ver = int(p_json.get("proxy_version", 1) or 1)
+                    missing_core = [
+                        k for k in ("location", "building_use", "approval_date", "move_in_date")
+                        if not str(p_data.get(k) or "").strip()
+                    ]
+                    if proxy_ver < 3 and missing_core:
+                        try:
+                            r_enr = requests.get(f"https://fin.land.naver.com/articles/{article_no}", headers=HEADERS, timeout=3)
+                            if r_enr.status_code == 200 and len(r_enr.text) > 5000:
+                                h_enr = parse_naver_next_hydration(r_enr.text)
+                                for ek, ev in (h_enr or {}).items():
+                                    if ev and not str(p_data.get(ek) or "").strip():
+                                        p_data[ek] = ev
+                                # SSR data_map 누락 보강 (화장실 수, 입주가능일, 총주차대수, 건축물용도, 관리비)
+                                enr_pairs = re.findall(r'_term"[^>]*>(.*?)</div>\s*<div[^>]*_definition"[^>]*>(.*?)</div>', r_enr.text, re.DOTALL)
+                                enr_map = {}
+                                for ek_raw, ev_raw in enr_pairs:
+                                    ck = re.sub(r'<[^>]+>', '', ek_raw).replace("도움말 보기", "").strip()
+                                    cv = ' '.join(re.sub(r'<[^>]+>', ' ', ev_raw).split())
+                                    if ck and ck not in enr_map:
+                                        enr_map[ck] = cv
+                                if not p_data.get("move_in_date") and enr_map.get("입주가능일"):
+                                    p_data["move_in_date"] = enr_map["입주가능일"]
+                                if not p_data.get("restroom") and (enr_map.get("화장실 수") or enr_map.get("화장실")):
+                                    p_data["restroom"] = enr_map.get("화장실 수") or enr_map.get("화장실")
+                                if not p_data.get("building_use") and enr_map.get("건축물용도"):
+                                    p_data["building_use"] = enr_map["건축물용도"]
+                                if not p_data.get("location"):
+                                    ldn_m = re.search(r'\\?"legalDivisionNumber\\?"\s*:\s*\\?"(\d{10})\\?"', r_enr.text)
+                                    if ldn_m and ldn_m.group(1) in _LEGAL_DIVISION_MAP:
+                                        p_data["location"] = _LEGAL_DIVISION_MAP[ldn_m.group(1)]
+                                # 관리비 세부 보강
+                                e_fee, e_det = extract_maintenance_fee_and_detail(
+                                    data_map=enr_map,
+                                    text_content=str(p_data.get("article_description") or ""),
+                                    is_commercial=is_proxy_comm,
+                                )
+                                if e_fee:
+                                    p_data["maintenance_fee"] = e_fee
+                                if e_det:
+                                    p_data["maintenance_detail"] = e_det
+                        except Exception:
+                            pass
+
                     # 아이비 프록시 응답의 영문 방향 코드(ES/WS/EN/WN 등) 한글 자동 보정
                     if p_data.get("direction"):
                         p_data["direction"] = normalize_direction_kr(p_data["direction"])
                     if p_data.get("spec_line5"):
                         p_data["spec_line5"] = normalize_direction_kr(p_data["spec_line5"])
                     # 구 아이비 프록시(proxy_version < 2)의 현관구조 코드 오매핑(10/20/30 밀림) 즉시 자동 복원
-                    if p_json.get("proxy_version", 1) < 2 and p_data.get("entrance_type"):
+                    if proxy_ver < 2 and p_data.get("entrance_type"):
                         ent_raw = str(p_data["entrance_type"]).strip()
                         if ent_raw in ENTRANCE_MAP:
                             p_data["entrance_type"] = ENTRANCE_MAP[ent_raw]

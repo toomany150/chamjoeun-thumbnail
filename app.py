@@ -5074,10 +5074,11 @@ def render_tab_apt_ad():
                 key="crawl_with_bldg_doc_pdf"
             )
 
-            # 매물번호가 입력된 상태에서 PDF를 올리거나 변경한 경우에도 자동으로 크롤링+대장 병합 즉시 실행
+            # 매물번호만 입력하고 엔터를 치거나(공적장부 미첨부), PDF를 함께 올린 경우 모두 자동으로 크롤링(+대장 병합) 즉시 실행
             crawl_fuse_sig = ""
-            if input_article_val.strip() and up_crawl_bldg_doc:
-                crawl_fuse_sig = f"{input_article_val.strip()}|" + "-".join([f"{f.name}_{f.size}" for f in up_crawl_bldg_doc])
+            if input_article_val.strip() and extract_article_number(input_article_val.strip()):
+                pdf_sig_part = "-".join([f"{f.name}_{f.size}" for f in up_crawl_bldg_doc]) if up_crawl_bldg_doc else "NO_PDF"
+                crawl_fuse_sig = f"{input_article_val.strip()}|{pdf_sig_part}"
             auto_fuse_now = bool(crawl_fuse_sig and st.session_state.get("last_crawl_fuse_sig") != crawl_fuse_sig)
 
             if btn_do_crawl or auto_fuse_now:
@@ -5798,8 +5799,9 @@ def render_tab_house_ad():
             "📄 [선택] 주택 건축물대장 / 토지이용계획원 / 토지대장 PDF 함께 올리기 (동시 입력 시 대장 우선 융합 · 면적/용도는 매물번호 우선)",
             type=["pdf"], accept_multiple_files=True, key="house_crawl_with_bldg_doc_pdf"
         )
-        h_fuse_sig = f"{h_art_val.strip()}|" + "-".join([f"{f.name}_{f.size}" for f in (up_h_docs or [])]) if (h_art_val.strip() or up_h_docs) else ""
-        h_auto_now = bool(up_h_docs and st.session_state.get("last_house_fuse_sig") != h_fuse_sig)
+        h_has_art = bool(h_art_val.strip() and extract_article_number(h_art_val.strip()))
+        h_fuse_sig = f"{h_art_val.strip()}|" + ("-".join([f"{f.name}_{f.size}" for f in up_h_docs]) if up_h_docs else "NO_PDF") if (h_has_art or up_h_docs) else ""
+        h_auto_now = bool(h_fuse_sig and st.session_state.get("last_house_fuse_sig") != h_fuse_sig)
         if btn_h_crawl or h_auto_now:
             c_h_data, d_h_data = {}, {}
             msg_parts = []
@@ -6063,9 +6065,11 @@ def render_tab_comm_ad():
                 key="comm_crawl_with_bldg_doc_pdf"
             )
 
+            # 상가 매물번호만 입력해도(공적장부 미첨부 시) 매물번호 크롤링으로 즉시 자동 채움; PDF 첨부 시에는 동시 융합
             comm_fuse_sig = ""
-            if comm_input_article_val.strip() and comm_crawl_bldg_doc:
-                comm_fuse_sig = f"{comm_input_article_val.strip()}|" + "-".join([f"{f.name}_{f.size}" for f in comm_crawl_bldg_doc])
+            if comm_input_article_val.strip() and extract_article_number(comm_input_article_val.strip()):
+                comm_pdf_part = "-".join([f"{f.name}_{f.size}" for f in comm_crawl_bldg_doc]) if comm_crawl_bldg_doc else "NO_PDF"
+                comm_fuse_sig = f"{comm_input_article_val.strip()}|{comm_pdf_part}"
             comm_auto_fuse_now = bool(comm_fuse_sig and st.session_state.get("last_comm_crawl_fuse_sig") != comm_fuse_sig)
 
             if btn_do_comm_crawl or comm_auto_fuse_now:
@@ -6670,8 +6674,9 @@ def render_tab_factory_ad():
             "📄 [선택] 공장 건축물대장 / 토지이용계획원 / 토지대장 PDF 함께 올리기 (동시 입력 시 대장 우선 융합 · 면적/용도는 매물번호 우선)",
             type=["pdf"], accept_multiple_files=True, key="factory_crawl_with_bldg_doc_pdf"
         )
-        f_fuse_sig = f"{f_art_val.strip()}|" + "-".join([f"{f.name}_{f.size}" for f in (up_f_docs or [])]) if (f_art_val.strip() or up_f_docs) else ""
-        f_auto_now = bool(up_f_docs and st.session_state.get("last_factory_fuse_sig") != f_fuse_sig)
+        f_has_art = bool(f_art_val.strip() and extract_article_number(f_art_val.strip()))
+        f_fuse_sig = f"{f_art_val.strip()}|" + ("-".join([f"{f.name}_{f.size}" for f in up_f_docs]) if up_f_docs else "NO_PDF") if (f_has_art or up_f_docs) else ""
+        f_auto_now = bool(f_fuse_sig and st.session_state.get("last_factory_fuse_sig") != f_fuse_sig)
         if btn_f_crawl or f_auto_now:
             c_f_data, d_f_data = {}, {}
             msg_parts = []
