@@ -198,8 +198,8 @@ def parse_naver_next_hydration(html: str) -> Dict[str, Any]:
     res['trade_type'] = trade_type
 
     price_info = basic_info.get('priceInfo', {})
-    raw_price = price_info.get('price', 0)
-    rent_price = price_info.get('rentPrice', 0)
+    raw_price = price_info.get('price', 0) or price_info.get('warrantyAmount', 0)
+    rent_price = price_info.get('rentPrice', 0) or price_info.get('rentAmount', 0)
     if raw_price:
         val = int(raw_price) // 10000
         if val >= 10000:
@@ -208,11 +208,11 @@ def parse_naver_next_hydration(html: str) -> Dict[str, Any]:
             p_text = f"{uk}억 {rem:,}만 원" if rem else f"{uk}억 원"
             t_price = f"{uk}억{rem//1000}천" if rem >= 1000 else (f"{uk}억" if not rem else f"{uk}억{rem}")
         else:
-            p_text = f"{val:,}만 원"
+            p_text = f"{val:,}만원"
             t_price = f"{val}만"
         if trade_type == '월세' and rent_price:
             r_val = int(rent_price) // 10000
-            p_text = f"보증금 {p_text} / 월 {r_val:,}만 원"
+            p_text = f"보증금 {p_text} / 월세 {r_val:,}만원"
             t_price = f"{t_price}/{r_val}"
         res['price_text'] = p_text
         res['thumb_price_text'] = t_price
@@ -251,11 +251,13 @@ def parse_naver_next_hydration(html: str) -> Dict[str, Any]:
     if tot_hh:
         res['households'] = f"총 {tot_hh:,}세대"
 
-    app_date = complex_info.get('useApprovalDate', '')
-    if app_date and len(app_date) == 8:
-        res['approval_date'] = f"{app_date[:4]}년 {app_date[4:6]}월 {app_date[6:]}일"
-
     fac = basic_info.get('detailInfo', {}).get('facilityInfo', {})
+    app_date = complex_info.get('useApprovalDate', '') or fac.get('buildingConjunctionDate', '')
+    if app_date and len(str(app_date)) >= 8:
+        app_d8 = re.sub(r'\D', '', str(app_date))[:8]
+        if len(app_d8) == 8:
+            res['approval_date'] = f"{app_d8[:4]}년 {app_d8[4:6]}월 {app_d8[6:]}일"
+
     ent = fac.get('entranceType', '')
     if ent:
         res['entrance_type'] = ENTRANCE_MAP.get(ent, ent)
@@ -285,14 +287,18 @@ def parse_naver_next_hydration(html: str) -> Dict[str, Any]:
             m_str += " (협의가능)"
         res['move_in_date'] = m_str
 
-    # 10. 건물용도 및 특징
+    # 10. 건물용도 및 특징 (buildingUse 포함, 미기재 시 '공동주택' 강제 주입 금지)
     detail_article = basic_info.get('detailInfo', {}).get('articleDetailInfo', {})
-    b_use = detail_article.get('buildingPrincipalUse', '')
-    res['building_use'] = b_use if b_use else '공동주택'
+    b_use = detail_article.get('buildingPrincipalUse', '') or detail_article.get('buildingUse', '')
+    if b_use:
+        res['building_use'] = str(b_use).strip()
 
     feat_desc = detail_article.get('articleFeatureDescription', '')
     if feat_desc:
         res['feature_text'] = feat_desc
+    art_desc = detail_article.get('articleDescription', '')
+    if art_desc:
+        res['article_description'] = art_desc
 
     # 11. 썸네일 5대 제원 줄바꿈 자동 매핑
     if res.get('floor_info'):

@@ -30,8 +30,8 @@ for _mod in (thumbnail_generator, property_ad_spec, commercial_ad_spec, document
             _prev_mt = getattr(_mod, "_loaded_file_mtime", None)
             _needs_reload = (_prev_mt is not None and _prev_mt != _mt)
             if _prev_mt is None:
-                if (_mod is document_parser and not hasattr(_mod, "format_commercial_location_dong_only")) or \
-                   (_mod is naver_crawler and not hasattr(_mod, "format_price_manwon")) or \
+                if (_mod is document_parser and not hasattr(_mod, "format_location_dong_only")) or \
+                   (_mod is naver_crawler and not hasattr(_mod, "_CRAWLER_PATCH_V2")) or \
                    (_mod is commercial_ad_spec and _mod.DEFAULT_COMMERCIAL_SPEC_LEASE.get("current_use") != ""):
                     _needs_reload = True
             if _needs_reload:
@@ -98,6 +98,7 @@ from document_parser import (
     merge_building_registers,
     merge_building_and_land_documents,
     merge_crawled_and_document_data,
+    format_location_dong_only,
     format_commercial_location_dong_only,
     identify_document_type,
     extract_pages_text_from_pdf
@@ -1911,9 +1912,10 @@ if not st.session_state.authenticated:
 # 📌 세션 상태(Session State) 초기화
 # ----------------------------------------------------
 
-# 1. 썸네일 관련 상태
-if "item_no" not in st.session_state:
-    st.session_state.item_no = "No. APT001"
+# 1. 썸네일 관련 상태 (매물번호는 대표님 개인 매물장 번호 입력용이므로 기본 빈칸)
+_LEGACY_DEFAULT_ITEM_NOS = {"No. APT001", "No. COMM-01", "No. HOUSE-01", "No. FACTORY-01", "No. H-001", "No. FACT-001", "No. 001", "No. OP-302"}
+if "item_no" not in st.session_state or st.session_state.item_no in _LEGACY_DEFAULT_ITEM_NOS:
+    st.session_state.item_no = ""
 if "main_title" not in st.session_state:
     st.session_state.main_title = "사상 중흥S-클래스"
 if "sub_title" not in st.session_state:
@@ -1967,7 +1969,7 @@ if "ad_assistant_phone" not in st.session_state:
 # 썸네일 프리셋 적용 함수
 def apply_preset(p_type):
     if p_type == "living":
-        st.session_state.item_no = "No. APT001"
+        st.session_state.item_no = ""
         st.session_state.main_title = "사상 중흥S-클래스"
         st.session_state.sub_title = "그랜드센트럴"
         st.session_state.feature_text = "좋은 집, 더 나은 생활의 시작"
@@ -1998,7 +2000,7 @@ def apply_preset(p_type):
         st.session_state.ad_building_use = "공동주택 (아파트)"
         st.session_state.ad_approval_date = "2023년 07월 28일"
     elif p_type == "op":
-        st.session_state.item_no = "No. OP-302"
+        st.session_state.item_no = ""
         st.session_state.main_title = "해운대 센텀스퀘어"
         st.session_state.sub_title = "하이엔드 오피스텔"
         st.session_state.feature_text = "초역세권 + 풀옵션 프리미엄"
@@ -2031,8 +2033,8 @@ def apply_preset(p_type):
 # 3. 상가 썸네일 관련 상태 (임차 & 매매)
 if "comm_thumb_mode" not in st.session_state:
     st.session_state.comm_thumb_mode = "🔑 상가 임차 (월세)"
-if "comm_item_no" not in st.session_state:
-    st.session_state.comm_item_no = "No. COMM-01"
+if "comm_item_no" not in st.session_state or st.session_state.comm_item_no in _LEGACY_DEFAULT_ITEM_NOS:
+    st.session_state.comm_item_no = ""
 
 # 임차 썸네일 세션 상태
 if "comm_lease_top_badge" not in st.session_state:
@@ -2109,8 +2111,8 @@ for tel_k in ["office_tel_input", "comm_office_tel_input", "house_office_tel", "
         st.session_state[tel_k] = "010-9667-4201"
 
 # 5. 주택 세션 상태 (썸네일 & 중개대상물)
-if "house_item_no" not in st.session_state:
-    st.session_state.house_item_no = "No. HOUSE-01"
+if "house_item_no" not in st.session_state or st.session_state.house_item_no in _LEGACY_DEFAULT_ITEM_NOS:
+    st.session_state.house_item_no = ""
 if "house_main_title" not in st.session_state:
     st.session_state.house_main_title = "사상 덕포동 단독주택"
 if "house_sub_title" not in st.session_state:
@@ -2141,8 +2143,8 @@ if "house_office_tel" not in st.session_state:
     st.session_state.house_office_tel = "010-9667-4201"
 
 # 6. 공장/창고 세션 상태 (썸네일 & 중개대상물)
-if "factory_item_no" not in st.session_state:
-    st.session_state.factory_item_no = "No. FACTORY-01"
+if "factory_item_no" not in st.session_state or st.session_state.factory_item_no in _LEGACY_DEFAULT_ITEM_NOS:
+    st.session_state.factory_item_no = ""
 if "factory_main_title" not in st.session_state:
     st.session_state.factory_main_title = "사상 감전동 특급 공장"
 if "factory_sub_title" not in st.session_state:
@@ -2326,7 +2328,9 @@ def clear_property_specs():
         if k in OFFICE_SPEC:
             continue # 신제환 소장님 고유 중개사무소 정보는 유지
         safe_set_session_state(f"ad_{k}", v)
-    safe_set_session_state("item_no", "No. 001")
+    safe_set_session_state("item_no", "")
+    safe_set_session_state("poster_apt_item_no", "")
+    safe_set_session_state("ad_apt_item_no_input", "")
     safe_set_session_state("main_title", "")
     safe_set_session_state("sub_title", "")
     safe_set_session_state("feature_text", "")
@@ -2394,7 +2398,7 @@ def render_ad_item_no_field(prop_type: str):
             "매물번호",
             key=in_key,
             label_visibility="collapsed",
-            placeholder="예: 2666386401 (썸네일 · 창문부착용A4 물건번호 자동 연동)",
+            placeholder="개인 매물장 번호 입력 (예: 부상임HB114 · 썸네일/A4 물건번호 자동 연동)",
             on_change=_on_ad_item_no_change,
             args=(prop_type,),
         )
@@ -2591,7 +2595,10 @@ def apply_crawled_or_doc_data(data: dict, clean_previous: bool = True):
         clear_property_specs()
 
     # 1. 16대 점검항목 적용
-    if data.get("location"): safe_set_session_state("ad_location", str(data["location"]))
+    if data.get("location"):
+        dong_loc_apt = format_location_dong_only(str(data["location"]))
+        if dong_loc_apt:
+            safe_set_session_state("ad_location", dong_loc_apt)
     if data.get("area_exclusive"): safe_set_session_state("ad_area_exclusive", str(data["area_exclusive"]))
     if data.get("area_supply"): safe_set_session_state("ad_area_supply", str(data["area_supply"]))
     elif data.get("area_exclusive"): safe_set_session_state("ad_area_supply", str(data["area_exclusive"]))
@@ -2636,10 +2643,10 @@ def apply_crawled_or_doc_data(data: dict, clean_previous: bool = True):
             safe_set_session_state("ad_maintenance_detail", auto_d)
     if data.get("deposit_sub"): safe_set_session_state("ad_deposit_sub", str(data["deposit_sub"]))
 
-    # 2. 썸네일 탭 연동
-    crawled_no = str(data.get("item_no") or data.get("article_no") or data.get("atclNo") or "").strip()
+    # 2. 썸네일 탭 연동 (매물번호는 대표님 개인 매물장 번호이므로 크롤링 번호로 덮어쓰지 않고 빈칸 유지)
+    crawled_no = str(data.get("article_no") or data.get("atclNo") or "").strip()
     if crawled_no:
-        _sync_item_no_widgets("apt", crawled_no)
+        safe_set_session_state("_last_crawled_article_no_apt", crawled_no)
     if data.get("main_title"): safe_set_session_state("main_title", str(data["main_title"]))
     if data.get("sub_title"): safe_set_session_state("sub_title", str(data["sub_title"]))
     if data.get("feature_text"): safe_set_session_state("feature_text", str(data["feature_text"]))
@@ -2751,10 +2758,10 @@ def apply_commercial_crawled_or_doc_data(data: dict, clean_previous: bool = True
         ]:
             safe_set_session_state(reset_k, "")
 
-    # 1. 상가 필수 점검항목 적용
-    comm_crawled_no = str(data.get("item_no") or data.get("article_no") or data.get("atclNo") or "").strip()
+    # 1. 상가 필수 점검항목 적용 (매물번호는 개인 매물장 번호용이므로 네이버 크롤링 번호로 덮어쓰지 않음)
+    comm_crawled_no = str(data.get("article_no") or data.get("atclNo") or "").strip()
     if comm_crawled_no:
-        _sync_item_no_widgets("comm", comm_crawled_no)
+        safe_set_session_state("_last_crawled_article_no_comm", comm_crawled_no)
 
     # 01. 소재지: 상가는 '동'까지만 깔끔하게 표기 ('일반상가', 타 중개사무소 주소 원천 차단)
     if data.get("location"):
@@ -2894,11 +2901,13 @@ def apply_house_crawled_or_doc_data(data: dict, clean_previous: bool = True):
     """크롤링 + 공적서류 융합 데이터를 주택 점검표 및 주택 썸네일에 일괄 주입합니다."""
     if not data:
         return
-    h_no = str(data.get("item_no") or data.get("article_no") or data.get("atclNo") or "").strip()
+    h_no = str(data.get("article_no") or data.get("atclNo") or "").strip()
     if h_no:
-        _sync_item_no_widgets("house", h_no)
+        safe_set_session_state("_last_crawled_article_no_house", h_no)
     if data.get("location"):
-        safe_set_session_state("house_ad_location", str(data["location"]))
+        dong_loc_h = format_location_dong_only(str(data["location"]))
+        if dong_loc_h:
+            safe_set_session_state("house_ad_location", dong_loc_h)
     if data.get("area_land"):
         safe_set_session_state("house_ad_area_land", str(data["area_land"]))
     if data.get("area_total") or data.get("area_supply") or data.get("area_exclusive"):
@@ -2946,11 +2955,13 @@ def apply_factory_crawled_or_doc_data(data: dict, clean_previous: bool = True):
     """크롤링 + 공적서류 융합 데이터를 공장/창고 점검표 및 공장 썸네일에 일괄 주입합니다."""
     if not data:
         return
-    f_no = str(data.get("item_no") or data.get("article_no") or data.get("atclNo") or "").strip()
+    f_no = str(data.get("article_no") or data.get("atclNo") or "").strip()
     if f_no:
-        _sync_item_no_widgets("factory", f_no)
+        safe_set_session_state("_last_crawled_article_no_factory", f_no)
     if data.get("location"):
-        safe_set_session_state("factory_ad_location", str(data["location"]))
+        dong_loc_f = format_location_dong_only(str(data["location"]))
+        if dong_loc_f:
+            safe_set_session_state("factory_ad_location", dong_loc_f)
     if data.get("area_land"):
         safe_set_session_state("factory_ad_area_land", str(data["area_land"]))
     if data.get("area_total") or data.get("area_supply") or data.get("area_exclusive"):
@@ -3498,7 +3509,7 @@ def render_tab_house_thumb():
         col_hpr1, col_hpr2, col_hpr3 = st.columns([1, 1, 1])
         with col_hpr1:
             if st.button("⚡ 덕포동 마당 단독주택 (매매)", use_container_width=True, key="btn_preset_house_1"):
-                st.session_state.house_item_no = "No. H-001"
+                st.session_state.house_item_no = ""
                 st.session_state.house_main_title = "사상 덕포동 단독주택"
                 st.session_state.house_sub_title = "햇살 가득 남향 코너 마당"
                 st.session_state.house_feature_text = "대지 58평 · 올리모델링 완료"
@@ -3523,7 +3534,7 @@ def render_tab_house_thumb():
                 st.rerun()
         with col_hpr2:
             if st.button("⚡ 모라동 올리모델링 주택 (매매)", use_container_width=True, key="btn_preset_house_2"):
-                st.session_state.house_item_no = "No. H-002"
+                st.session_state.house_item_no = ""
                 st.session_state.house_main_title = "사상 모라동 리모델링 주택"
                 st.session_state.house_sub_title = "역세권 도보 5분 생활권"
                 st.session_state.house_feature_text = "샤시·배관 올교체 첫입주"
@@ -4052,7 +4063,7 @@ def render_tab_factory_thumb():
 # StreamlitWidgetAlreadyInstantiatedError 없이 안전하게 동기화가 반영됩니다.
 
 def sync_poster_to_thumbnail_apt():
-    p_item = st.session_state.get("poster_apt_item_no", st.session_state.get("item_no", "No. APT001"))
+    p_item = st.session_state.get("poster_apt_item_no", st.session_state.get("item_no", ""))
     p_title = st.session_state.get("poster_apt_main_title", st.session_state.get("main_title", "사상 중흥S-클래스"))
     p_sub = st.session_state.get("poster_apt_sub_title", st.session_state.get("sub_title", "그랜드센트럴"))
     p_feat = st.session_state.get("poster_apt_feature", st.session_state.get("feature_text", ""))
@@ -4073,7 +4084,7 @@ def sync_poster_to_thumbnail_apt():
 
 
 def sync_poster_to_thumbnail_house():
-    p_item = st.session_state.get("poster_house_item_no", st.session_state.get("house_item_no", "No. H-001"))
+    p_item = st.session_state.get("poster_house_item_no", st.session_state.get("house_item_no", ""))
     p_title = st.session_state.get("poster_house_main_title", st.session_state.get("house_main_title", "사상 덕포동 단독주택"))
     p_sub = st.session_state.get("poster_house_sub_title", st.session_state.get("house_sub_title", "2층 단독주택"))
     p_feat = st.session_state.get("poster_house_feature", st.session_state.get("house_feature_text", ""))
@@ -4122,7 +4133,7 @@ def sync_poster_to_thumbnail_comm_sale():
 
 
 def sync_poster_to_thumbnail_factory():
-    p_item = st.session_state.get("poster_factory_item_no", st.session_state.get("factory_item_no", "No. FACT-001"))
+    p_item = st.session_state.get("poster_factory_item_no", st.session_state.get("factory_item_no", ""))
     p_title = st.session_state.get("poster_factory_main_title", st.session_state.get("factory_main_title", "사상 감전동 특급 공장"))
     p_sub = st.session_state.get("poster_factory_sub_title", st.session_state.get("factory_sub_title", "사상공단 대로변 인접"))
     p_feat = st.session_state.get("poster_factory_feature", st.session_state.get("factory_feature_text", ""))
@@ -4164,7 +4175,7 @@ def render_tab_apt_poster():
         st.session_state.get("thumb_price_text", "")
     )
     if st.session_state.get("_last_apt_thumb_sig") != thumb_sig or "poster_apt_main_title" not in st.session_state:
-        st.session_state["poster_apt_item_no"] = st.session_state.get("item_no", "No. APT001")
+        st.session_state["poster_apt_item_no"] = st.session_state.get("item_no", "")
         st.session_state["poster_apt_main_title"] = st.session_state.get("main_title", "사상 중흥S-클래스")
         st.session_state["poster_apt_sub_title"] = st.session_state.get("sub_title", "그랜드센트럴")
         st.session_state["poster_apt_feature"] = st.session_state.get("feature_text", "")
@@ -4192,7 +4203,7 @@ def render_tab_apt_poster():
     if cur_dname:
         selected_design = get_design_by_name(cur_dname)
 
-    p_item = st.session_state.get("poster_apt_item_no", st.session_state.get("item_no", "No. APT001"))
+    p_item = st.session_state.get("poster_apt_item_no", st.session_state.get("item_no", ""))
     p_title = st.session_state.get("poster_apt_main_title", st.session_state.get("main_title", "사상 중흥S-클래스"))
     p_sub = st.session_state.get("poster_apt_sub_title", st.session_state.get("sub_title", "그랜드센트럴"))
     p_feature = st.session_state.get("poster_apt_feature", st.session_state.get("feature_text", ""))
@@ -4322,7 +4333,7 @@ def render_tab_house_poster():
         st.session_state.get("house_price_text", "")
     )
     if st.session_state.get("_last_house_thumb_sig") != house_thumb_sig or "poster_house_main_title" not in st.session_state:
-        st.session_state["poster_house_item_no"] = st.session_state.get("house_item_no", "No. H-001")
+        st.session_state["poster_house_item_no"] = st.session_state.get("house_item_no", "")
         st.session_state["poster_house_main_title"] = st.session_state.get("house_main_title", "사상 덕포동 단독주택")
         st.session_state["poster_house_sub_title"] = st.session_state.get("house_sub_title", "2층 단독주택")
         st.session_state["poster_house_feature"] = st.session_state.get("house_feature_text", "")
@@ -4350,7 +4361,7 @@ def render_tab_house_poster():
     if cur_dname:
         selected_design = get_design_by_name(cur_dname)
 
-    p_h_item = st.session_state.get("poster_house_item_no", st.session_state.get("house_item_no", "No. H-001"))
+    p_h_item = st.session_state.get("poster_house_item_no", st.session_state.get("house_item_no", ""))
     p_h_title = st.session_state.get("poster_house_main_title", st.session_state.get("house_main_title", "사상 덕포동 단독주택"))
     p_h_sub = st.session_state.get("poster_house_sub_title", st.session_state.get("house_sub_title", "2층 단독주택"))
     p_h_feature = st.session_state.get("poster_house_feature", st.session_state.get("house_feature_text", ""))
@@ -4677,7 +4688,7 @@ def render_tab_comm_poster():
             comm_a4_poster_img = render_a4_window_poster(
                 thumbnail_img=chosen_thumb,
                 bg_image=chosen_bg,
-                item_no=st.session_state.get("comm_item_no", "No. COMM-01"),
+                item_no=st.session_state.get("comm_item_no", ""),
                 main_title=comm_a4_title,
                 sub_title=comm_a4_sub,
                 feature_text=comm_a4_feature,
@@ -4880,7 +4891,7 @@ def render_tab_factory_poster():
         st.session_state.get("factory_price_text", "")
     )
     if st.session_state.get("_last_factory_thumb_sig") != factory_thumb_sig or "poster_factory_main_title" not in st.session_state:
-        st.session_state["poster_factory_item_no"] = st.session_state.get("factory_item_no", "No. FACT-001")
+        st.session_state["poster_factory_item_no"] = st.session_state.get("factory_item_no", "")
         st.session_state["poster_factory_main_title"] = st.session_state.get("factory_main_title", "사상 감전동 특급 공장")
         st.session_state["poster_factory_sub_title"] = st.session_state.get("factory_sub_title", "사상공단 대로변 인접")
         st.session_state["poster_factory_feature"] = st.session_state.get("factory_feature_text", "")
@@ -4908,7 +4919,7 @@ def render_tab_factory_poster():
     if cur_dname:
         selected_design = get_design_by_name(cur_dname)
 
-    p_f_item = st.session_state.get("poster_factory_item_no", st.session_state.get("factory_item_no", "No. FACT-001"))
+    p_f_item = st.session_state.get("poster_factory_item_no", st.session_state.get("factory_item_no", ""))
     p_f_title = st.session_state.get("poster_factory_main_title", st.session_state.get("factory_main_title", "사상 감전동 특급 공장"))
     p_f_sub = st.session_state.get("poster_factory_sub_title", st.session_state.get("factory_sub_title", "사상공단 대로변 인접"))
     p_f_feature = st.session_state.get("poster_factory_feature", st.session_state.get("factory_feature_text", ""))
@@ -5475,10 +5486,10 @@ def render_tab_apt_ad():
         </div>
         """, unsafe_allow_html=True)
         st.text_input(
-            "소재지 주소",
+            "소재지 주소 (지번주소 동까지만 자동 입력)",
             key="ad_location",
             on_change=_sync_apt_ad_to_thumb_poster,
-            help="동·리 및 지번 표기 필수 (아파트 동·호수는 생략 가능)"
+            help="도로명주소 대신 지번주소 동까지만 자동 입력됩니다."
         )
 
         # 2. 공급/전용면적

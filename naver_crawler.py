@@ -750,6 +750,68 @@ def get_naver_proxy_config() -> Tuple[Optional[str], str]:
     return (proxy_url if proxy_url else None), proxy_key
 
 
+_CRAWLER_PATCH_V2 = True
+
+_LEGAL_DIVISION_MAP = {
+    "2653010100": "부산광역시 사상구 삼락동",
+    "2653010200": "부산광역시 사상구 모라동",
+    "2653010300": "부산광역시 사상구 덕포동",
+    "2653010400": "부산광역시 사상구 괘법동",
+    "2653010500": "부산광역시 사상구 감전동",
+    "2653010600": "부산광역시 사상구 주례동",
+    "2653010700": "부산광역시 사상구 학장동",
+    "2653010800": "부산광역시 사상구 엄궁동",
+    "2632010100": "부산광역시 북구 금곡동",
+    "2632010200": "부산광역시 북구 화명동",
+    "2632010300": "부산광역시 북구 만덕동",
+    "2632010400": "부산광역시 북구 덕천동",
+    "2632010500": "부산광역시 북구 구포동",
+    "2623010100": "부산광역시 부산진구 양정동",
+    "2623010200": "부산광역시 부산진구 전포동",
+    "2623010300": "부산광역시 부산진구 부전동",
+    "2623010400": "부산광역시 부산진구 범천동",
+    "2623010500": "부산광역시 부산진구 범전동",
+    "2623010600": "부산광역시 부산진구 연지동",
+    "2623010700": "부산광역시 부산진구 초읍동",
+    "2623010800": "부산광역시 부산진구 부암동",
+    "2623010900": "부산광역시 부산진구 당감동",
+    "2623011000": "부산광역시 부산진구 가야동",
+    "2623011100": "부산광역시 부산진구 개금동",
+    "2638010100": "부산광역시 사하구 괴정동",
+    "2638010200": "부산광역시 사하구 당리동",
+    "2638010300": "부산광역시 사하구 하단동",
+    "2638010400": "부산광역시 사하구 신평동",
+    "2638010500": "부산광역시 사하구 장림동",
+    "2638010600": "부산광역시 사하구 다대동",
+    "2638010700": "부산광역시 사하구 구평동",
+    "2638010800": "부산광역시 사하구 감천동",
+    "2644010100": "부산광역시 강서구 대저1동",
+    "2644010200": "부산광역시 강서구 대저2동",
+    "2644010300": "부산광역시 강서구 강동동",
+    "2644010400": "부산광역시 강서구 명지동",
+    "2644011100": "부산광역시 강서구 신호동",
+    "2644011200": "부산광역시 강서구 지사동",
+    "2644011300": "부산광역시 강서구 송정동",
+    "2644011400": "부산광역시 강서구 녹산동",
+    "2626010100": "부산광역시 동래구 명장동",
+    "2626010200": "부산광역시 동래구 안락동",
+    "2626010300": "부산광역시 동래구 칠산동",
+    "2626010400": "부산광역시 동래구 낙민동",
+    "2626010500": "부산광역시 동래구 복천동",
+    "2626010600": "부산광역시 동래구 수안동",
+    "2626010700": "부산광역시 동래구 명륜동",
+    "2626010800": "부산광역시 동래구 온천동",
+    "2626010900": "부산광역시 동래구 사직동",
+    "2635010100": "부산광역시 해운대구 반송동",
+    "2635010200": "부산광역시 해운대구 석대동",
+    "2635010300": "부산광역시 해운대구 반여동",
+    "2635010400": "부산광역시 해운대구 재송동",
+    "2635010500": "부산광역시 해운대구 우동",
+    "2635010600": "부산광역시 해운대구 중동",
+    "2635010700": "부산광역시 해운대구 좌동",
+    "2635010800": "부산광역시 해운대구 송정동",
+}
+
 DIR_MAP = {
     'EE': '동향', 'WW': '서향', 'SS': '남향', 'NN': '북향',
     'E': '동향', 'W': '서향', 'S': '남향', 'N': '북향',
@@ -894,8 +956,12 @@ def parse_naver_next_hydration(html: str) -> Dict[str, Any]:
         if b_full and b_full not in ["상가", "일반상가", "근린상가", "상가건물", "점포", "사무실"]:
             loc = f"{loc} ({b_full})"
         res['location'] = loc
+    elif not res.get('location'):
+        ldn = str(key_addr.get('legalDivisionNumber') or '').strip()
+        if ldn and ldn in _LEGAL_DIVISION_MAP:
+            res['location'] = _LEGAL_DIVISION_MAP[ldn]
 
-    # 3. 거래형태 및 가격
+    # 3. 거래형태 및 가격 (매매/전세 price 및 월세 warrantyAmount + rentAmount 모두 지원)
     trade_code = key_info.get('type', {}).get('tradeType', '')
     trade_type = '매매'
     if trade_code == 'B1':
@@ -907,8 +973,8 @@ def parse_naver_next_hydration(html: str) -> Dict[str, Any]:
     res['trade_type'] = trade_type
 
     price_info = basic_info.get('priceInfo', {})
-    raw_price = price_info.get('price', 0)
-    rent_price = price_info.get('rentPrice', 0)
+    raw_price = price_info.get('price', 0) or price_info.get('warrantyAmount', 0)
+    rent_price = price_info.get('rentPrice', 0) or price_info.get('rentAmount', 0)
     if raw_price:
         val = int(raw_price) // 10000
         if val >= 10000:
@@ -917,11 +983,11 @@ def parse_naver_next_hydration(html: str) -> Dict[str, Any]:
             p_text = f"{uk}억 {rem:,}만 원" if rem else f"{uk}억 원"
             t_price = f"{uk}억{rem//1000}천" if rem >= 1000 else (f"{uk}억" if not rem else f"{uk}억{rem}")
         else:
-            p_text = f"{val:,}만 원"
+            p_text = f"{val:,}만원"
             t_price = f"{val}만"
         if trade_type == '월세' and rent_price:
             r_val = int(rent_price) // 10000
-            p_text = f"보증금 {p_text} / 월 {r_val:,}만 원"
+            p_text = f"보증금 {p_text} / 월세 {r_val:,}만원"
             t_price = f"{t_price}/{r_val}"
         res['price_text'] = p_text
         res['thumb_price_text'] = t_price
@@ -960,11 +1026,13 @@ def parse_naver_next_hydration(html: str) -> Dict[str, Any]:
     if tot_hh:
         res['households'] = f"총 {tot_hh:,}세대"
 
-    app_date = complex_info.get('useApprovalDate', '')
-    if app_date and len(app_date) == 8:
-        res['approval_date'] = f"{app_date[:4]}년 {app_date[4:6]}월 {app_date[6:]}일"
-
     fac = basic_info.get('detailInfo', {}).get('facilityInfo', {})
+    app_date = complex_info.get('useApprovalDate', '') or fac.get('buildingConjunctionDate', '')
+    if app_date and len(str(app_date)) >= 8:
+        app_d8 = re.sub(r'\D', '', str(app_date))[:8]
+        if len(app_d8) == 8:
+            res['approval_date'] = f"{app_d8[:4]}년 {app_d8[4:6]}월 {app_d8[6:]}일"
+
     ent = fac.get('entranceType', '')
     if ent:
         res['entrance_type'] = ENTRANCE_MAP.get(ent, ent)
@@ -990,18 +1058,71 @@ def parse_naver_next_hydration(html: str) -> Dict[str, Any]:
             m_str = f"{clean_d[:4]}년 {clean_d[4:6]}월 {clean_d[6:]}일"
         else:
             m_str = str(m_date)
-        if m_neg == 'Y' and '협의' not in m_str:
+        if (m_neg == 'Y' or m_neg is True) and '협의' not in m_str:
             m_str += " (협의가능)"
         res['move_in_date'] = m_str
 
-    # 10. 건물용도 및 특징
+    # 10. 건물용도 및 특징 (상가 buildingUse 우선 지원, 비어있을 때 '공동주택' 강제 주입 금지!)
     detail_article = basic_info.get('detailInfo', {}).get('articleDetailInfo', {})
-    b_use = detail_article.get('buildingPrincipalUse', '')
-    res['building_use'] = b_use if b_use else '공동주택'
+    b_use = detail_article.get('buildingPrincipalUse', '') or detail_article.get('buildingUse', '')
+    if b_use:
+        res['building_use'] = str(b_use).strip()
 
     feat_desc = detail_article.get('articleFeatureDescription', '')
     if feat_desc:
         res['feature_text'] = feat_desc
+
+    art_desc = detail_article.get('articleDescription', '')
+    if art_desc:
+        res['article_description'] = art_desc
+
+    # 10-2. 관리비 및 관리비 세부내역 (queries 내 관리비 객체 또는 basic_info / articleDescription 탐색)
+    maint_obj = (
+        basic_info.get('detailInfo', {}).get('maintenanceInfo')
+        or basic_info.get('detailInfo', {}).get('administrationCostInfo')
+        or basic_info.get('administrationCostInfo')
+        or basic_info.get('maintenanceInfo')
+        or {}
+    )
+    if not maint_obj:
+        for q in queries:
+            qk_low = str(q.get('queryKey', [])).lower()
+            if any(k in qk_low for k in ['maintenance', 'administrationcost', 'managementfee', 'managecost']):
+                q_st = q.get('state', {}).get('data', {})
+                if isinstance(q_st, dict) and 'result' in q_st:
+                    q_st = q_st['result']
+                if isinstance(q_st, dict) and q_st:
+                    maint_obj = q_st
+                    break
+    if isinstance(maint_obj, dict) and maint_obj:
+        m_amt = (
+            maint_obj.get('monthlyManagementCost')
+            or maint_obj.get('administrationCost')
+            or maint_obj.get('managementFee')
+            or maint_obj.get('totalFee')
+            or maint_obj.get('etcFeeAmount')
+        )
+        if m_amt is not None and str(m_amt).strip():
+            try:
+                m_int = int(re.sub(r'[^\d]', '', str(m_amt)))
+                if m_int == 0:
+                    res['maintenance_fee'] = "없음"
+                elif m_int >= 10000:
+                    man_v = m_int / 10000.0
+                    res['maintenance_fee'] = f"월 {int(man_v)}만 원" if man_v.is_integer() else f"월 {man_v:.1f}만 원"
+                else:
+                    res['maintenance_fee'] = f"월 {m_int:,}원"
+            except Exception:
+                res['maintenance_fee'] = str(m_amt).strip()
+        m_items = maint_obj.get('includeItems') or maint_obj.get('managementFeeIncludeItems') or maint_obj.get('chargeDetails')
+        m_rule = maint_obj.get('chargeRuleName') or maint_obj.get('basis') or ""
+        if isinstance(m_items, list) and m_items:
+            inc_str = ", ".join(str(x) for x in m_items if x)
+            res['maintenance_detail'] = f"{m_rule} (포함항목: {inc_str})".strip() if m_rule else f"관리규약 등에 따라 부과 (포함항목: {inc_str})"
+        elif isinstance(m_items, str) and m_items.strip():
+            res['maintenance_detail'] = m_items.strip()
+        elif m_rule:
+            res['maintenance_detail'] = str(m_rule).strip()
 
     # 11. 썸네일 5대 제원 줄바꿈 자동 매핑
     if res.get('floor_info'):
@@ -1056,6 +1177,39 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                         p_loc = str(p_data.get("location") or "").strip()
                         if p_loc in ["상가", "일반상가", "근린상가", "상가건물", "점포", "사무실"] or any(bw in p_loc for bw in ["공인중개사", "중개사무소"]):
                             p_data["location"] = ""
+                        # 구버전 아이비 프록시(v1)가 상가 매물에 'building_use': '공동주택'을 강제 주입한 오기 정제
+                        p_title = str(p_data.get("main_title") or "").strip()
+                        is_proxy_comm = (
+                            p_title in ["상가", "일반상가", "근린상가", "상가건물", "점포", "사무실"]
+                            or any(kw in p_title for kw in ["상가", "점포", "사무실", "근린"])
+                            or bool(p_data.get("premium_fee"))
+                            or (not p_data.get("households") and not p_data.get("room_bath") and p_data.get("trade_type") == "월세" and p_title in ["일반상가", "상가"])
+                        )
+                        if is_proxy_comm and str(p_data.get("building_use") or "").strip() == "공동주택":
+                            p_data["building_use"] = ""
+                        # 프록시 응답에서도 관리비 & 세부내역 정밀 추출/보강 (빈칸 방지)
+                        p_desc_txt = "\n".join(filter(None, [
+                            str(p_data.get("article_description") or ""),
+                            str(p_data.get("feature_text") or ""),
+                        ]))
+                        p_fee, p_det = extract_maintenance_fee_and_detail(
+                            raw_fee=str(p_data.get("maintenance_fee") or ""),
+                            text_content=p_desc_txt,
+                            is_commercial=is_proxy_comm,
+                        )
+                        if p_fee:
+                            p_data["maintenance_fee"] = p_fee
+                        if p_det:
+                            p_data["maintenance_detail"] = p_det
+                        if not p_data.get("maintenance_fee"):
+                            p_data["maintenance_fee"] = "관리규약 등에 따라 부과"
+                        if not p_data.get("maintenance_detail"):
+                            if is_proxy_comm:
+                                p_data["maintenance_detail"] = "비목별 부과금액 미표기 (관리규약 등에 따라 부과 / 실사용량 별도)"
+                            elif p_data.get("households") or any(k in str(p_data.get("building_use") or "") for k in ["공동주택", "아파트", "오피스텔"]):
+                                p_data["maintenance_detail"] = "관리규약 등에 따라 부과 (포함항목: 공용, 전기, 수도)"
+                            else:
+                                p_data["maintenance_detail"] = "자체관리 (수도·전기·가스 실사용량 별도 부과)"
                     # 아이비 프록시 응답의 영문 방향 코드(ES/WS/EN/WN 등) 한글 자동 보정
                     if p_data.get("direction"):
                         p_data["direction"] = normalize_direction_kr(p_data["direction"])
@@ -1253,6 +1407,8 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                 res_data["zone_district"] = data_map["용도지구"].strip()
             if "화장실" in data_map:
                 res_data["restroom"] = data_map["화장실"].strip()
+            elif "화장실 수" in data_map:
+                res_data["restroom"] = data_map["화장실 수"].strip()
 
             # 세대수 (해당면적 세대수 우선)
             pyeong_hh_val = data_map.get("해당면적 세대수") or data_map.get("해당면적세대수")
@@ -1267,7 +1423,10 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                 res_data["households"] = tot_hh_val
 
             # 주차
-            if "주차" in data_map:
+            if "총주차대수" in data_map and not res_data.get("parking"):
+                pk_s = data_map["총주차대수"].replace(" ", "")
+                res_data["parking"] = pk_s if pk_s.startswith("총") else f"총 {pk_s}"
+            elif "주차" in data_map:
                 res_data["parking"] = data_map["주차"]
 
             # 입주가능일
@@ -1402,41 +1561,7 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
             if not res_data.get("location"):
                 ldn_m = re.search(r'\\?"legalDivisionNumber\\?"\s*:\s*\\?"(\d{10})\\?"', html)
                 if ldn_m:
-                    _BJD_MAP = {
-                        "2653010100": "부산광역시 사상구 삼락동",
-                        "2653010200": "부산광역시 사상구 모라동",
-                        "2653010300": "부산광역시 사상구 덕포동",
-                        "2653010400": "부산광역시 사상구 괘법동",
-                        "2653010500": "부산광역시 사상구 감전동",
-                        "2653010600": "부산광역시 사상구 주례동",
-                        "2653010700": "부산광역시 사상구 학장동",
-                        "2653010800": "부산광역시 사상구 엄궁동",
-                        "2632010100": "부산광역시 북구 금곡동",
-                        "2632010200": "부산광역시 북구 화명동",
-                        "2632010300": "부산광역시 북구 만덕동",
-                        "2632010400": "부산광역시 북구 덕천동",
-                        "2632010500": "부산광역시 북구 구포동",
-                        "2623010100": "부산광역시 부산진구 양정동",
-                        "2623010200": "부산광역시 부산진구 전포동",
-                        "2623010300": "부산광역시 부산진구 부전동",
-                        "2623010400": "부산광역시 부산진구 범천동",
-                        "2623010500": "부산광역시 부산진구 범전동",
-                        "2623010600": "부산광역시 부산진구 연지동",
-                        "2623010700": "부산광역시 부산진구 초읍동",
-                        "2623010800": "부산광역시 부산진구 부암동",
-                        "2623010900": "부산광역시 부산진구 당감동",
-                        "2623011000": "부산광역시 부산진구 가야동",
-                        "2623011100": "부산광역시 부산진구 개금동",
-                        "2638010100": "부산광역시 사하구 괴정동",
-                        "2638010200": "부산광역시 사하구 당리동",
-                        "2638010300": "부산광역시 사하구 하단동",
-                        "2638010400": "부산광역시 사하구 신평동",
-                        "2638010500": "부산광역시 사하구 장림동",
-                        "2638010600": "부산광역시 사하구 다대동",
-                        "2638010700": "부산광역시 사하구 구평동",
-                        "2638010800": "부산광역시 사하구 감천동",
-                    }
-                    bjd_loc = _BJD_MAP.get(ldn_m.group(1))
+                    bjd_loc = _LEGAL_DIVISION_MAP.get(ldn_m.group(1))
                     if bjd_loc:
                         res_data["location"] = bjd_loc
 
@@ -1558,16 +1683,15 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
         bool(res_data.get("structure"))
     )
 
-    # 상가 권리금 기본값 보완 (미추출 시 무권리)
-    if is_comm_final and not res_data.get("premium_fee"):
-        res_data["premium_fee"] = "무권리 (권리금 없음)"
-
-    # 관리비 세부내역 필수 보강 (상가 vs 주거용 엄격 분리)
+    # 상가 권리금은 매물번호에 실제 기재된 경우만 반영 (없으면 공란 '' 유지)
+    # 관리비 & 관리비 세부내역 필수 보강 (상가 vs 주거용 엄격 분리, 둘 다 빈칸 방지)
     if res_data.get("maintenance_fee") and not res_data.get("maintenance_detail"):
         _, auto_detail = extract_maintenance_fee_and_detail(raw_fee=res_data["maintenance_fee"], is_commercial=is_comm_final)
         if auto_detail:
             res_data["maintenance_detail"] = auto_detail
-    elif not res_data.get("maintenance_detail"):
+    if not res_data.get("maintenance_fee"):
+        res_data["maintenance_fee"] = "관리규약 등에 따라 부과"
+    if not res_data.get("maintenance_detail"):
         if is_comm_final:
             if any(kw in str(res_data.get("maintenance_fee", "")) for kw in ["없음", "0원", "자체", "0만", "0"]):
                 res_data["maintenance_detail"] = "정액관리비 없음 (실사용량 별도 부과)"

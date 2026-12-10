@@ -117,7 +117,7 @@ def _extract_pages_via_ocr(pdf_bytes: bytes) -> List[str]:
         num_pages = min(len(doc), 5)
         pil_images = []
         for idx in range(num_pages):
-            pil_img = doc[idx].render(scale=2.2).to_pil()
+            pil_img = doc[idx].render(scale=2.5).to_pil()
             pil_images.append(pil_img)
 
         # 1순위: Windows 내장 한국어 OCR (초고속·무설치)
@@ -131,11 +131,20 @@ def _extract_pages_via_ocr(pdf_bytes: bytes) -> List[str]:
             if win_res and sum(len(x) for x in win_res) > 30:
                 return win_res
 
-        # 2순위: pytesseract (Streamlit Cloud / Linux 환경 지원)
+        # 2순위: pytesseract (Streamlit Cloud / Linux 환경 지원 - 표 행 정렬 보존을 위한 흑백 대비 보정 + PSM 6)
         if HAS_PYTESSERACT:
+            try:
+                from PIL import ImageOps
+            except Exception:
+                ImageOps = None
             for p_img in pil_images:
                 try:
-                    txt = pytesseract.image_to_string(p_img, lang="kor+eng")
+                    proc_img = p_img.convert("L")
+                    if ImageOps is not None:
+                        proc_img = ImageOps.autocontrast(proc_img, cutoff=1)
+                    txt = pytesseract.image_to_string(proc_img, lang="kor+eng", config="--psm 6")
+                    if not txt or len(txt.strip()) < 20:
+                        txt = pytesseract.image_to_string(proc_img, lang="kor+eng")
                     if txt and txt.strip():
                         pages_ocr.append(txt.strip())
                 except Exception:
@@ -310,18 +319,56 @@ def _extract_korean_addresses_fallback(text: str) -> Tuple[str, str]:
     jibun_addr = ""
     road_addr = ""
     sido_pat = r"(?:서울특별시|부산광역시|대구광역시|인천광역시|광주광역시|대전광역시|울산광역시|세종특별자치시|경기도|강원특별자치도|강원도|충청북도|충청남도|전북특별자치도|전라북도|전라남도|경상북도|경상남도|제주특별자치도|서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주)"
-    # 도로명주소 패턴 (예: 부산광역시 사상구 사상로 300 (덕포동))
-    r_m = re.search(sido_pat + r"\s+[가-힣]+[시군구]\s+(?:[가-힣]+[구읍면]\s+)?[가-힣0-9\-]+(?:로|길)\s*\d+(?:-\d+)?(?:\s*\([^)]+\))?", text)
-    if r_m:
-        road_addr = clean_val(r_m.group(0))
-    # 지번주소 패턴 (예: 부산광역시 사상구 덕포동 795)
-    j_m = re.search(sido_pat + r"\s+[가-힣]+[시군구]\s+(?:[가-힣]+[구읍면]\s+)?[가-힣\s]{1,10}?(?:동|리|가)\s+\d+(?:-\d+)?", text)
+    # 1. 지번주소 패턴 (지번 숫자 포함 우선: 예: 부산광역시 사상구 덕포동 795, 중앙동4가 15-2)
+    j_m = re.search(
+        sido_pat + r"\s+[가-힣]+[시군구]\s+(?:[가-힣]+[구읍면]\s+)?[가-힣0-9\s]{1,12}?(?:동\d*가|동|리|가)\s+(?:산\s*)?\d+(?:-\d+)?",
+        text
+    )
     if j_m:
         cand = re.sub(r"\s+", " ", clean_val(j_m.group(0)))
-        # '덕 포동' 같이 OCR에서 띄어쓰기된 동 이름 정규화
-        cand = re.sub(r"([가-힣])\s+([가-힣]+(?:동|리|가)\s+\d+)", r"\1\2", cand)
+        cand = re.sub(r"([가-힣])\s+([가-힣]+(?:동\d*가|동|리|가)\s+(?:산\s*)?\d+)", r"\1\2", cand)
         jibun_addr = cand
+    else:
+        # 2. 대지위치 칸과 지번 칸이 표에서 분리되어 지번 숫자가 바로 뒤에 붙지 않은 경우 (예: '부산광역시 사상구 괘법동 | 271-21')
+        j_dong = re.search(
+            sido_pat + r"\s+[가-힣]+[시군구]\s+(?:[가-힣]+[구읍면]\s+)?[가-힣0-9]{1,8}(?:동\d*가|동|읍|면|리)(?=\s|\||$|,)",
+            text
+        )
+        if j_dong:
+            jibun_addr = re.sub(r"\s+", " ", clean_val(j_dong.group(0)))
+
+    # 3. 도로명주소 패턴 (예: 부산광역시 사상구 사상로 300 (덕포동))
+    r_m = re.search(
+        sido_pat + r"\s+[가-힣]+[시군구]\s+(?:[가-힣]+[구읍면]\s+)?[가-힣0-9\-]+(?:로|길)\s*\d+(?:-\d+)?(?:\s*\([^)]+\))?",
+        text
+    )
+    if r_m:
+        road_addr = clean_val(r_m.group(0))
+        # 도로명주소 괄호 안에 한국 법정동(예: '(괘법동)')이 있고 지번주소가 아직 없다면 지번주소 동까지만 복원
+        if not jibun_addr:
+            pm = re.search(r"\(([^()]+)\)", road_addr)
+            if pm:
+                dm = re.search(r"([가-힣0-9]{1,8}(?:동\d*가|동|읍|면|리))", pm.group(1))
+                sg = re.match(sido_pat + r"\s+[가-힣]+[시군구](?:\s+[가-힣]+[구읍면])?", road_addr)
+                if dm and sg:
+                    jibun_addr = f"{sg.group(0).strip()} {dm.group(1)}"
     return jibun_addr, road_addr
+
+
+def _is_road_address(addr: str) -> bool:
+    """주소 문자열이 도로명주소(OO로 12, OO길 13 등)인지 판별합니다."""
+    if not addr:
+        return False
+    base = re.sub(r"\([^)]*\)", "", str(addr)).strip()
+    return bool(re.search(r"[가-힣0-9]+(?:대로|번길|로|길)\s*\d+", base))
+
+
+def _has_jibun_dong(addr: str) -> bool:
+    """주소 문자열이 지번주소의 읍·면·동·가·리 형태를 포함하는지 판별합니다 (도로명주소 제외)."""
+    if not addr or _is_road_address(addr):
+        return False
+    base = re.sub(r"\([^)]*\)", "", str(addr)).strip()
+    return bool(re.search(r"[가-힣0-9]+(?:동\d*가|동|읍|면|리)(?=\s|$|\d|산\d|,)", base))
 
 
 def _is_header_noise(val: str) -> bool:
@@ -363,16 +410,26 @@ def _sanitize_location_str(raw: str) -> str:
 
     # 2. 순수 한국 주소(시도 + 시군구 + 읍면동리가 [+ 지번] 또는 도로명)로 정밀 추출 검증
     sido_pat = r"(?:서울특별시|부산광역시|대구광역시|인천광역시|광주광역시|대전광역시|울산광역시|세종특별자치시|경기도|강원특별자치도|강원도|충청북도|충청남도|전북특별자치도|전라북도|전라남도|경상북도|경상남도|제주특별자치도|서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주)"
-    # 괄호 부가정보 보존 (예: '(사상 중흥S-클래스 105동)')
+    # 괄호 부가정보 보존 (예: '(사상 중흥S-클래스 105동)') — 한글이 없는 OCR 영문 깨짐(예: '(Sartre ane oxice)')은 원천 폐기!
     paren_suffix = ""
     pm = re.search(r"(\([^()]{2,50}\))\s*$", s)
     if pm:
         cand_p = pm.group(1)
-        if not any(bad in cand_p for bad in ["가구", "세대", "*", "호/"]):
+        has_kr = bool(re.search(r"[가-힣]", cand_p))
+        if has_kr and not any(bad in cand_p for bad in ["가구", "세대", "*", "호/"]):
             paren_suffix = cand_p
-            s = s[:pm.start()].strip()
+        s = s[:pm.start()].strip()
 
-    # 도로명주소 패턴
+    # 지번주소 패턴 최우선 (동/동N가/읍/면/리 + 선택적 산/지번 숫자)
+    m_jibun = re.search(
+        sido_pat + r"\s+[가-힣]+[시군구]\s+(?:[가-힣]+[구읍면]\s+)?[가-힣0-9]+(?:동\d*가|동|읍|면|리|가)(?:\s+(?:산\s*)?\d{1,5}(?:-\d{1,5})?)?",
+        s
+    )
+    if m_jibun:
+        res_addr = m_jibun.group(0).strip()
+        return f"{res_addr} {paren_suffix}".strip() if paren_suffix else res_addr
+
+    # 도로명주소 패턴 (지번주소가 전혀 없을 때만 보조)
     m_road = re.search(
         sido_pat + r"\s+[가-힣]+[시군구]\s+(?:[가-힣]+[구읍면]\s+)?[가-힣0-9\-]+(?:로|길)\s*\d+(?:-\d+)?",
         s
@@ -381,17 +438,8 @@ def _sanitize_location_str(raw: str) -> str:
         res_addr = m_road.group(0).strip()
         return f"{res_addr} {paren_suffix}".strip() if paren_suffix else res_addr
 
-    # 지번주소 패턴 (동/리/가 + 선택적 산/지번 숫자)
-    m_jibun = re.search(
-        sido_pat + r"\s+[가-힣]+[시군구]\s+(?:[가-힣]+[구읍면]\s+)?[가-힣0-9]+(?:동|리|가)(?:\s+(?:산\s*)?\d{1,5}(?:-\d{1,5})?)?",
-        s
-    )
-    if m_jibun:
-        res_addr = m_jibun.group(0).strip()
-        return f"{res_addr} {paren_suffix}".strip() if paren_suffix else res_addr
-
     # 시/도 없이 구/동/지번 형태
-    m_short = re.search(r"[가-힣]+[시군구]\s+[가-힣0-9]+(?:동|리|가)(?:\s+(?:산\s*)?\d{1,5}(?:-\d{1,5})?)?", s)
+    m_short = re.search(r"[가-힣]+[시군구]\s+[가-힣0-9]+(?:동\d*가|동|읍|면|리|가)(?:\s+(?:산\s*)?\d{1,5}(?:-\d{1,5})?)?", s)
     if m_short:
         res_addr = m_short.group(0).strip()
         return f"{res_addr} {paren_suffix}".strip() if paren_suffix else res_addr
@@ -461,17 +509,126 @@ def _sanitize_building_use(raw: str) -> str:
 
 
 def _sanitize_structure(raw: str) -> str:
-    """주구조 추출값에서 OCR 표 헤더('용도', '면적' 등) 오인식을 원천 차단합니다."""
+    """주구조 추출값에서 OCR 표 헤더('용도', '면적', '지붕' 등) 오인식을 원천 차단합니다."""
     if not raw:
         return ""
     s = re.split(r"\s{2,}", str(raw).strip())[0].strip()
     s = re.sub(r"\s+", " ", s).strip()
-    if not s or any(nk in s for nk in ["용도", "면적", "층별", "구분"]):
+    if not s or any(nk in s for nk in ["용도", "면적", "층별", "구분", "지붕", "높이", "대지"]):
         return ""
-    valid_struct = ["콘크리트", "철골", "철근", "조적", "벽돌", "연와", "블록", "목구조", "목조", "강구조", "스틸", "프리캐스트", "PC", "경량"]
-    if not any(vs in s for vs in valid_struct):
+    s_cond = s.replace(" ", "")
+    valid_struct = [
+        "콘크리트", "철골", "철근", "조적", "벽돌", "연와", "블록",
+        "목구조", "목조", "강구조", "스틸", "프리캐스트", "PC", "경량",
+        "라멘", "강파이프", "석구조", "석조"
+    ]
+    if not any(vs in s_cond for vs in valid_struct):
         return ""
+    # '철근 콘크리트 구조' -> '철근콘크리트구조' 같이 OCR 띄어쓰기 정돈
+    if re.search(r"(?:구조|조)$", s_cond):
+        return s_cond
     return s
+
+
+# 대한민국 건축물대장 법정 주구조 표준 목록 (구체적·긴 명칭 우선)
+COMMON_BUILDING_STRUCTURES = [
+    "철골철근콘크리트구조", "철골철근콘크리트조",
+    "철근콘크리트벽식구조", "철근콘크리트라멘조",
+    "철근콘크리트구조", "철근콘크리트조",
+    "철골콘크리트구조", "철골콘크리트조",
+    "프리캐스트콘크리트구조", "프리캐스트콘크리트조",
+    "일반철골구조", "경량철골구조", "강파이프구조",
+    "철골구조", "철골조",
+    "시멘트벽돌구조", "시멘트벽돌조",
+    "시멘트블록구조", "시멘트블록조",
+    "벽돌구조", "벽돌조",
+    "연와구조", "연와조",
+    "조적구조", "조적조",
+    "블록구조", "블록조",
+    "일반목구조", "목구조", "목조",
+    "석구조", "석조",
+    "철근콘크리트",
+]
+
+
+def _extract_structure_from_text(text: str) -> str:
+    """건축물대장(표제부/일반건축물대장)에서 주구조를 정밀 추출합니다. (세로 표·OCR 띄어쓰기 완벽 대응)"""
+    if not text:
+        return ""
+    # 1. 같은 줄 직접 매칭 (예: 주구조: 철근콘크리트구조, 주구조 | 철근콘크리트조)
+    struct_match = re.search(r"(?:주구조|주\s*구조|구조)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
+    if struct_match:
+        cand = _sanitize_structure(clean_val(struct_match.group(1)))
+        if cand:
+            return cand
+
+    # 2. 표 헤더(주구조) 바로 아래 1~4줄에서 구조 키워드 탐색
+    lines = text.split("\n")
+    for idx, line in enumerate(lines):
+        if re.search(r"주\s*구\s*조", line):
+            block = " ".join(lines[idx:min(len(lines), idx + 5)])
+            block_cond = re.sub(r"\s+", "", block)
+            for cs in COMMON_BUILDING_STRUCTURES:
+                if cs in block_cond:
+                    return cs
+
+    # 3. 전체 텍스트 공백 제거 후 표준 주구조 탐색 (긴 명칭 우선)
+    text_cond = re.sub(r"\s+", "", text)
+    for cs in COMMON_BUILDING_STRUCTURES:
+        if cs in text_cond:
+            return cs
+    return ""
+
+
+def _extract_building_use_from_text(text: str) -> str:
+    """건축물대장 텍스트에서 주용도를 정밀 추출합니다. (세로 표·OCR 띄어쓰기 대응)"""
+    if not text:
+        return ""
+    # 1. 같은 줄 직접 매칭
+    use_match = re.search(r"(?:주용도|주\s*용도)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
+    if use_match:
+        cand = _sanitize_building_use(clean_val(use_match.group(1)))
+        if cand:
+            return cand
+
+    # 2. 표 헤더(주용도) 바로 아래 1~4줄 우선 탐색
+    ordered_uses = [
+        ("제1종및제2종근린생활시설", "제1종 및 제2종 근린생활시설"),
+        ("제2종근린생활시설", "제2종근린생활시설"),
+        ("제1종근린생활시설", "제1종근린생활시설"),
+        ("근린생활시설", "근린생활시설"),
+        ("판매시설", "판매시설"),
+        ("업무시설", "업무시설"),
+        ("오피스텔", "업무시설 (오피스텔)"),
+        ("숙박시설", "숙박시설"),
+        ("위락시설", "위락시설"),
+        ("교육연구시설", "교육연구시설"),
+        ("의료시설", "의료시설"),
+        ("운동시설", "운동시설"),
+        ("문화및집회시설", "문화 및 집회시설"),
+        ("창고시설", "창고시설"),
+        ("공장", "공장"),
+        ("다가구주택", "단독주택 (다가구주택)"),
+        ("단독주택", "단독주택"),
+        ("다세대주택", "공동주택 (다세대주택)"),
+        ("연립주택", "공동주택 (연립주택)"),
+        ("공동주택", "공동주택"),
+        ("아파트", "공동주택 (아파트)"),
+    ]
+    lines = text.split("\n")
+    for idx, line in enumerate(lines):
+        if re.search(r"주\s*용\s*도", line):
+            block_cond = re.sub(r"\s+", "", " ".join(lines[idx:min(len(lines), idx + 5)]))
+            for key_c, disp in ordered_uses:
+                if key_c in block_cond:
+                    return disp
+
+    # 3. 본문 공백 정규화 탐색 (상가·근린생활시설이 공동주택보다 혼재 시 건물표제부 기재 우선)
+    text_cond = re.sub(r"\s+", "", text)
+    for key_c, disp in ordered_uses:
+        if key_c in text_cond:
+            return disp
+    return ""
 
 
 # 대한민국 국토계획법상 법정 용도지역 표준 목록 (세부/구체적 명칭 우선 정렬)
@@ -515,6 +672,52 @@ LEGAL_ZONING_DISTRICTS = [
 ]
 
 
+def _extract_land_use_designation_section(text: str) -> str:
+    """
+    토지이용계획확인원(토지e음·정부24·일사편리)에서 '확인도면 범례' 및 2페이지 이후
+    '지역·지구별 행위제한 내용' / '참고사항' / '유의사항'을 완벽히 배제하고,
+    해당 필지에 실제 지정된 '지역·지구 등 지정여부' 본문 영역만 정밀 절단하여 반환합니다.
+    """
+    if not text:
+        return ""
+
+    # 1. 시작 경계 탐색 ('지역·지구 등 지정여부' 또는 '국토의 계획 및 이용에 관한 법률')
+    start_patterns = [
+        r"지\s*역\s*[·ㆍ.\s]*지\s*구\s*등\s*지\s*정\s*여\s*부",
+        r"「?\s*국\s*토\s*의\s*계\s*획\s*및\s*이\s*용",
+        r"용\s*도\s*지\s*역\s*[:|]",
+    ]
+    start_idx = 0
+    for sp in start_patterns:
+        m = re.search(sp, text)
+        if m:
+            start_idx = m.start()
+            break
+
+    section = text[start_idx:]
+
+    # 2. 종료 경계(범례·도면·행위제한·유의사항·페이지 구분선) 즉시 절단
+    stop_patterns = [
+        r"확\s*인\s*도\s*면",
+        r"범\s*례",
+        r"행\s*위\s*제\s*한",
+        r"지\s*역\s*[·ㆍ.\s]*지\s*구\s*별",
+        r"유\s*의\s*사\s*항",
+        r"참\s*고\s*사\s*항",
+        r"토\s*지\s*이\s*용\s*규\s*제\s*기\s*본\s*법\s*시\s*행\s*령",
+        r"---\s*PAGE\s*BREAK\s*---",
+        r"발\s*급\s*기\s*관",
+        r"열\s*람\s*일\s*시",
+    ]
+    cut_pos = len(section)
+    for stp in stop_patterns:
+        m = re.search(stp, section)
+        if m and m.start() > 10:
+            cut_pos = min(cut_pos, m.start())
+
+    return section[:cut_pos].strip()
+
+
 def separate_region_and_district(region_raw: str, district_raw: str = "") -> Tuple[str, str]:
     """
     토지이용계획 및 건축물대장 텍스트에서 14번 점검항목인
@@ -525,7 +728,13 @@ def separate_region_and_district(region_raw: str, district_raw: str = "") -> Tup
     combined = f"{region_raw} {district_raw}".strip()
     if not combined:
         return "", ""
-    combined_condensed = combined.replace(" ", "")
+    # 범례/도면/행위제한 영역이 섞여 들어왔다면 안전 차단
+    for stop_pat in [r"확\s*인\s*도\s*면", r"범\s*례", r"행\s*위\s*제\s*한", r"유\s*의\s*사\s*항"]:
+        ms = re.search(stop_pat, combined)
+        if ms and ms.start() > 10:
+            combined = combined[:ms.start()].strip()
+
+    combined_condensed = re.sub(r"\s+", "", combined)
 
     # 1. 용도지역 추출 (긴 명칭 우선)
     found_regions = []
@@ -535,6 +744,11 @@ def separate_region_and_district(region_raw: str, district_raw: str = "") -> Tup
             if not any(r_cond in longer.replace(" ", "") for longer in found_regions):
                 found_regions.append(r)
 
+    # [범례 오염 방어] 실제 1개 필지에 서로 배타적인 용도지역이 5개 이상 동시에 지정되는 경우는 없으므로 범례 오염으로 간주
+    specific_regions = [r for r in found_regions if r != "도시지역"]
+    if len(specific_regions) >= 5:
+        found_regions = []
+
     # 2. 용도지구/구역 추출
     found_districts = []
     for d in LEGAL_ZONING_DISTRICTS:
@@ -543,19 +757,22 @@ def separate_region_and_district(region_raw: str, district_raw: str = "") -> Tup
             if not any(d_cond in longer.replace(" ", "") for longer in found_districts):
                 found_districts.append(d)
 
-    # 3. 보강 패턴 (줄바꿈 매칭 방지: [ \t]* 만 허용)
-    pat = r"[가-힣0-9]{2,12}[ \t]*(?:지구|구역|권역|제한지역|보존지역|보호구역)"
-    for m in re.findall(pat, combined):
-        m_clean = re.sub(r"\s+", "", m).strip()
-        # 이미 찾은 용도지역이 포함되어 있거나 용도지역 안에 있는 단어는 제외
-        if any(m_clean in r.replace(" ", "") or r.replace(" ", "") in m_clean for r in found_regions):
-            continue
-        # 헤더 라벨 제외
-        if m_clean in ["용도지구", "용도구역", "지역지구", "지정구역", "지정여부", "해당구역"]:
-            continue
-        if any(m_clean in d.replace(" ", "") or d.replace(" ", "") in m_clean for d in found_districts):
-            continue
-        found_districts.append(m.strip())
+    # 3. 보강 패턴 (줄바꿈 매칭 방지: [ \t]* 만 허용, 범례 오염이 아닐 때만 실행)
+    if len(found_districts) < 8:
+        pat = r"[가-힣0-9]{2,12}[ \t]*(?:지구|구역|권역|제한지역|보존지역|보호구역)"
+        for m in re.findall(pat, combined):
+            m_clean = re.sub(r"\s+", "", m).strip()
+            if any(m_clean in r.replace(" ", "") or r.replace(" ", "") in m_clean for r in found_regions):
+                continue
+            if m_clean in ["용도지구", "용도구역", "지역지구", "지정구역", "지정여부", "해당구역", "지정지역", "대상구역", "제한구역", "보호구역"]:
+                continue
+            if any(m_clean in d.replace(" ", "") or d.replace(" ", "") in m_clean for d in found_districts):
+                continue
+            found_districts.append(m.strip())
+
+    # [범례 오염 방어] 용도지구가 10개 이상 무더기로 잡혔다면 도면 범례 전체가 섞인 것이므로 비움
+    if len(found_districts) >= 10:
+        found_districts = []
 
     return ", ".join(found_regions), ", ".join(found_districts)
 
@@ -594,8 +811,9 @@ def extract_approval_date(text: str) -> Optional[str]:
     if not text:
         return None
 
-    date_pat = r"(\d{4}\s*[./\-년]\s*\d{1,2}\s*[./\-월]\s*\d{1,2}\s*[일.]?|\b(?:19|20)\d{6}\b)"
+    date_pat = r"(\d{4}\s*[.,/\-년]\s*\d{1,2}\s*[.,/\-월]\s*\d{1,2}\s*[일.]?|\b(?:19|20)\d{2}\s+\d{1,2}\s+\d{1,2}\b|\b(?:19|20)\d{6}\b)"
     skip_line_kw = ["발급일", "출력일", "열람일", "발행일", "변동일", "작성일", "기준일"]
+    stop_section_kw = ["소유자현황", "변동사항", "전유부분"]
     lines = text.split("\n")
 
     # 1. 같은 라인에 직접 키와 날짜가 매칭되는 경우 (예: 사용승인일자: 2018-06-15, 사용승인일 | 2018. 06. 15.)
@@ -607,22 +825,24 @@ def extract_approval_date(text: str) -> Optional[str]:
             if any(h in line for h in ["허가일", "착공일"]) and not re.search(r"\d{4}", line):
                 continue
             m = re.search(
-                r"(?:사\s*용\s*승\s*인\s*일(?:자)?|준\s*공\s*일(?:자)?|준공인가일|사용검사일)\s*[:|]?\s*" + date_pat,
+                r"(?:사\s*용\s*승\s*인(?:\s*일(?:자)?)?|준\s*공\s*일(?:자)?|준공인가일|사용검사일)\s*[:|]?\s*" + date_pat,
                 line
             )
             if m and _is_valid_approval_date(m.group(1)):
                 return _normalize_date_str(m.group(1))
 
-    # 2. 표 형태 (헤더행에 '사용승인일'이 있고, 바로 아래 1~3줄 데이터행에 날짜들이 있는 경우)
+    # 2. 표 형태 (헤더행에 '사용승인(일)'이 있고, 바로 아래 1~6줄 데이터행에 날짜들이 있는 경우)
     for idx, line in enumerate(lines):
-        if re.search(r"(?:사\s*용\s*승\s*인\s*일|사용승인일자|준\s*공\s*일)", line):
+        if re.search(r"(?:사\s*용\s*승\s*인|준\s*공\s*일|사\s*용\s*검\s*사)", line):
             has_perm_or_start = any(h in line for h in ["허가일", "착공일", "허가", "착공"])
-            for offset in range(1, 4):
+            for offset in range(1, 7):
                 if idx + offset >= len(lines):
                     break
                 next_line = lines[idx + offset].strip()
                 if not next_line:
                     continue
+                if any(st in next_line.replace(" ", "") for st in stop_section_kw):
+                    break
                 if any(sk in next_line for sk in skip_line_kw):
                     continue
                 found = [d for d in re.findall(date_pat, next_line) if _is_valid_approval_date(d)]
@@ -642,9 +862,9 @@ def extract_approval_date(text: str) -> Optional[str]:
     if app_jg and _is_valid_approval_date(app_jg.group(1)):
         return _normalize_date_str(app_jg.group(1))
 
-    # 4. 동일 라인/인접 문자 검색 (다른 날짜 라벨이 끼어들지 않은 25자 이내)
+    # 4. 동일 라인/인접 문자 검색 (다른 날짜 라벨이 끼어들지 않은 30자 이내)
     app_near = re.search(
-        r"(?:사\s*용\s*승\s*인\s*일(?:자)?|준\s*공\s*일(?:자)?|준공인가일|사용검사일)\s*[:|]?\s*([^\n\r|]{0,25}?)\s*" + date_pat,
+        r"(?:사\s*용\s*승\s*인(?:\s*일(?:자)?)?|준\s*공\s*일(?:자)?|준공인가일|사용검사일)\s*[:|]?\s*([^\n\r|]{0,30}?)\s*" + date_pat,
         text
     )
     if app_near and _is_valid_approval_date(app_near.group(2)):
@@ -823,28 +1043,26 @@ def parse_building_register_title(text: str) -> Dict[str, Any]:
     if app_date:
         res["approval_date"] = app_date
 
-    # 6. 주구조 (철근콘크리트구조 등 - OCR 표 헤더 노이즈 정제)
-    struct_match = re.search(r"(?:주구조|주\s*구조|구조)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
-    cand_struct = _sanitize_structure(clean_val(struct_match.group(1))) if struct_match else ""
+    # 6. 주구조 (철근콘크리트구조/조, 벽돌조, 연와조 등 - 세로 표 및 OCR 띄어쓰기 완벽 대응)
+    cand_struct = _extract_structure_from_text(text)
     if cand_struct:
         res["structure"] = cand_struct
-    else:
-        common_structs = [
-            "철골철근콘크리트구조", "철근콘크리트구조", "철골콘크리트구조", "일반철골구조",
-            "경량철골구조", "철골구조", "철골조", "조적조", "벽돌구조", "연와조", "목구조"
-        ]
-        for cs in common_structs:
-            if cs in text:
-                res["structure"] = cs
-                break
 
-    # 7. 용도지역 및 용도지구/구역 (상가 14번 점검항목: 지능형 상호 분리 추출)
-    region_match = re.search(r"(?:용도지역|지역\s*[:|]|지역명)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
-    district_match = re.search(r"(?:용도지구|지구\s*[:|]|구역\s*[:|])\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
+    # 7. 용도지역 및 용도지구/구역 (상가 14번 점검항목: 표의 지역/지구/구역 구간만 제한 추출, 전체 텍스트 범례 오염 원천 차단!)
+    region_match = re.search(r"(?:용도지역|지\s*역\s*[:|]|지역명)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
+    district_match = re.search(r"(?:용도지구|지\s*구\s*[:|]|구\s*역\s*[:|])\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
     raw_reg = clean_val(region_match.group(1)) if region_match else ""
     raw_dist = clean_val(district_match.group(1)) if district_match else ""
 
-    reg_val, dist_val = separate_region_and_district(raw_reg, raw_dist if raw_dist else text)
+    if not raw_reg and not raw_dist:
+        # 건축물대장 표 헤더(지역 | 지구 | 구역) 바로 아래 1~2줄만 제한적으로 탐색 (문서 전체 스캔 금지!)
+        lines_b = text.split("\n")
+        for idx_b, ln_b in enumerate(lines_b):
+            if re.search(r"(?:용도지역|지\s*역.*지\s*구)", ln_b):
+                raw_reg = " ".join(lines_b[idx_b:min(len(lines_b), idx_b + 3)])
+                break
+
+    reg_val, dist_val = separate_region_and_district(raw_reg, raw_dist)
     if reg_val:
         res["zone_region"] = reg_val
     if dist_val:
@@ -859,24 +1077,10 @@ def parse_building_register_title(text: str) -> Dict[str, Any]:
         if elev_num:
             res["elevator"] = f"승강기 {elev_num.group(1)}대 완비"
 
-    # 9. 주용도 (OCR 표 헤더 '면적(079' 등 노이즈 완벽 차단)
-    use_match = re.search(r"(?:주용도|주\s*용도)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
-    cand_use = _sanitize_building_use(clean_val(use_match.group(1))) if use_match else ""
+    # 9. 주용도 (OCR 표 헤더 '면적(079' 등 노이즈 차단 + 세로 표 다음 줄 및 띄어쓰기 정밀 추출)
+    cand_use = _extract_building_use_from_text(text)
     if cand_use:
         res["building_use"] = cand_use
-    else:
-        if "근린생활시설" in text or "상가" in text:
-            res["building_use"] = "제1종 및 제2종 근린생활시설"
-        elif "공동주택" in text and "아파트" in text:
-            res["building_use"] = "공동주택 (아파트)"
-        elif "아파트" in text:
-            res["building_use"] = "공동주택 (아파트)"
-        elif "공동주택" in text:
-            res["building_use"] = "공동주택"
-        elif "오피스텔" in text:
-            res["building_use"] = "업무시설 (오피스텔)"
-        elif "다세대" in text or "연립" in text:
-            res["building_use"] = "공동주택 (다세대/연립)"
 
     # 10. 연면적
     yeon_match = re.search(r"(?:연면적|연\s*면적)\s*[:|]?\s*([\d,.]+)", text)
@@ -1209,12 +1413,13 @@ def merge_building_registers(title_data: Dict[str, Any], exclusive_data: Dict[st
     if exclusive_data.get("room_bath"):
         merged["room_bath"] = exclusive_data["room_bath"]
 
-    # 5. 주용도 (전유부 우선 -> 표제부, OCR 표 헤더 노이즈 정제)
-    merged["building_use"] = (
+    # 5. 주용도 (전유부 우선 -> 표제부, OCR 표 헤더 노이즈 정제; 미기재 시 '공동주택' 강제 주입 금지)
+    resolved_use = (
         _sanitize_building_use(exclusive_data.get("building_use", ""))
         or _sanitize_building_use(title_data.get("building_use", ""))
-        or "공동주택 (아파트)"
     )
+    if resolved_use:
+        merged["building_use"] = resolved_use
 
     # 6. 사용승인일 (표제부 우선)
     if title_data.get("approval_date"):
@@ -1271,13 +1476,15 @@ def merge_building_registers(title_data: Dict[str, Any], exclusive_data: Dict[st
     return merged
 
 
-def format_commercial_location_dong_only(raw_loc: str) -> str:
+def format_location_dong_only(raw_loc: str) -> str:
     """
-    상가 소재지를 '동(또는 읍·면·가·리)'까지만 깔끔하게 정제합니다.
+    소재지 주소를 도로명주소 없이 순수 '지번주소 동(또는 읍·면·가·리)'까지만 깔끔하게 정제합니다.
     예:
       '부산광역시 사상구 괘법동 560-1, 1층' -> '부산광역시 사상구 괘법동'
-      '부산시 사상구 덕포동 795 (사상중흥S-클래스)' -> '부산시 사상구 덕포동'
+      '부산시 사상구 덕포동 795 (사상중흥S-클래스 105동)' -> '부산시 사상구 덕포동'
       '부산광역시 중구 중앙동4가 15-2' -> '부산광역시 중구 중앙동4가'
+      '부산광역시 사상구 사상로224번길 13 (괘법동)' -> '부산광역시 사상구 괘법동'
+      '부산광역시 사상구 사상로224번길 13 (Sartre ane oxice)' -> '' (도로명·OCR 영문 깨짐 차단)
       '일반상가' / '부산 사상구 사상로 212,보배공인중개사사무소' -> '' (오추출 차단)
     """
     if not raw_loc:
@@ -1288,25 +1495,53 @@ def format_commercial_location_dong_only(raw_loc: str) -> str:
     if any(bw in s for bw in ["공인중개사", "중개사무소", "부동산사무소"]):
         return ""
 
-    # 괄호 건물명 및 콤마 뒤 호실/층수 제거
-    s = re.sub(r"\([^)]*\)", " ", s)
-    s = s.split(",")[0].strip()
-    s = re.sub(r"\s+", " ", s).strip()
+    # 괄호 안의 한국 법정동(예: 도로명주소 뒤 '(괘법동)')을 별도 추출해 둔 뒤 괄호/콤마 제거
+    paren_dong = ""
+    for pm in re.finditer(r"\(([^()]+)\)", s):
+        inner = pm.group(1)
+        dm_p = re.search(r"([가-힣0-9]{1,8}(?:동\d*가|동|읍|면|리))(?=\s|,|$)", inner)
+        if dm_p and not re.fullmatch(r"\d+동", dm_p.group(1)):
+            paren_dong = dm_p.group(1)
+            break
 
-    # 시/도 + 구/군 + 동(또는 동1가/읍/면/리) 까지만 추출
-    # 예: '부산광역시 사상구 괘법동 560-1' -> '부산광역시 사상구 괘법동'
+    s_clean = re.sub(r"\([^)]*\)", " ", s)
+    s_clean = s_clean.split(",")[0].strip()
+    s_clean = re.sub(r"\s+", " ", s_clean).strip()
+
+    # 1. 도로명주소('OO로 13', 'OO번길 13')인 경우 도로명은 절대 출력하지 않음!
+    #    단 괄호 안에 법정동('(괘법동)')이 있었다면 '시/도 구/군 + 법정동'으로 복원
+    if _is_road_address(s_clean):
+        if paren_dong:
+            m_sg = re.match(
+                r"^((?:[가-힣]+(?:특별시|광역시|특별자치시|특별자치도|시|도)\s+)?[가-힣]+(?:시|군|구)(?:\s+[가-힣]+[구읍면])?)(?=\s)",
+                s_clean
+            )
+            if m_sg:
+                return re.sub(r"\s+", " ", f"{m_sg.group(1)} {paren_dong}").strip()
+        return ""
+
+    # 2. 지번주소: 시/도 + 구/군 + 동(또는 동N가/읍/면/리) 까지만 추출 (단, '105동' 같은 아파트 동번호 제외)
     m_dong = re.search(
-        r"^(.*?(?:[가-힣0-9]+(?:동\d*가|로\d*가|동|읍|면))(?:\s+[가-힣0-9]+리)?)(?=\s|$|\d|산\d)",
-        s
+        r"^(.*?(?:[가-힣]+[가-힣0-9]*(?:동\d*가|동|읍|면))(?:\s+[가-힣0-9]+리)?)(?=\s|$|\d|산\d)",
+        s_clean
     )
     if m_dong:
-        return re.sub(r"\s+", " ", m_dong.group(1)).strip()
+        cand = re.sub(r"\s+", " ", m_dong.group(1)).strip()
+        # 끝에 도로명('OO로'/'OO길')이 섞였으면 배제
+        if not re.search(r"(?:대로|번길|로|길)\s*\d*$", cand):
+            return cand
 
-    # 동/읍/면이 없는 도로명 주소라면 번지 숫자 앞까지 정제
-    m_road = re.search(r"^(.*?(?:[가-힣0-9]+(?:구|군|시)))(?=\s|$)", s)
-    if m_road:
-        return re.sub(r"\s+", " ", m_road.group(1)).strip()
-    return s
+    # 3. 'OO구 OO가' 형태 (예: 부산광역시 중구 중앙동4가, 종로1가)
+    m_ga = re.search(r"^(.*?(?:[가-힣]+[0-9]*가))(?=\s|$|\d|산\d)", s_clean)
+    if m_ga:
+        return re.sub(r"\s+", " ", m_ga.group(1)).strip()
+
+    return ""
+
+
+def format_commercial_location_dong_only(raw_loc: str) -> str:
+    """상가 소재지를 지번주소 '동(또는 읍·면·가·리)'까지만 정제하는 표준 호환 별칭 함수입니다."""
+    return format_location_dong_only(raw_loc)
 
 
 def merge_crawled_and_document_data(crawled_data: Dict[str, Any], doc_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -1331,28 +1566,36 @@ def merge_crawled_and_document_data(crawled_data: Dict[str, Any], doc_data: Dict
             merged["premium_fee"] = ""
         return merged
 
-    # 1. 소재지: 건축물대장 최우선 (단 OCR 노이즈/지번 누락 시 지능형 보호)
-    raw_doc_loc = str(doc_data.get("location") or "").strip()
+    # 1. 소재지: 건축물대장·토지이용계획원의 지번주소 최우선! (도로명주소는 지번주소를 절대 덮어쓰지 못함)
+    raw_doc_jibun = str(doc_data.get("jibun_address") or "").strip()
+    raw_doc_loc = raw_doc_jibun or str(doc_data.get("location") or "").strip()
     clean_doc_loc = _sanitize_location_str(raw_doc_loc)
     crawl_loc = str(merged.get("location") or "").strip()
 
-    if clean_doc_loc:
+    doc_dong_only = format_location_dong_only(clean_doc_loc)
+    crawl_dong_only = format_location_dong_only(crawl_loc)
+
+    if doc_dong_only:
+        # 대장/토지이용계획원에 정상 지번주소가 있는 경우 우선 반영
         doc_has_num = _addr_has_lot_or_road_number(clean_doc_loc)
-        crawl_has_num = _addr_has_lot_or_road_number(crawl_loc)
-        if doc_has_num:
+        crawl_has_num = _addr_has_lot_or_road_number(crawl_loc) and _has_jibun_dong(crawl_loc)
+        if doc_has_num and _has_jibun_dong(clean_doc_loc):
             if "(" not in clean_doc_loc and "(" in crawl_loc:
                 m_paren = re.search(r"(\([^()]{2,50}\))\s*$", crawl_loc)
-                if m_paren:
+                if m_paren and re.search(r"[가-힣]", m_paren.group(1)):
                     clean_doc_loc = f"{clean_doc_loc} {m_paren.group(1)}"
             merged["location"] = clean_doc_loc
         elif not crawl_has_num:
-            merged["location"] = clean_doc_loc
+            merged["location"] = doc_dong_only
         else:
-            doc_dong = re.search(r"([가-힣0-9]+(?:동|리|가))", clean_doc_loc)
+            doc_dong = re.search(r"([가-힣0-9]+(?:동\d*가|동|리|가))", doc_dong_only)
             if doc_dong and doc_dong.group(1) in crawl_loc:
                 merged["location"] = crawl_loc
             else:
-                merged["location"] = clean_doc_loc
+                merged["location"] = doc_dong_only
+    elif crawl_dong_only:
+        # 대장 OCR이 도로명주소만 잡았거나 깨졌을 때는 네이버 지번주소를 절대 덮어쓰지 않고 보존!
+        merged["location"] = crawl_loc
 
     # 2. 면적(전용/공급/계약): 매물번호(네이버) 최우선! 매물번호에 없을 때만 건축물대장 보완
     if not str(merged.get("area_exclusive") or "").strip() and doc_data.get("area_exclusive"):
@@ -1453,7 +1696,7 @@ def merge_crawled_and_document_data(crawled_data: Dict[str, Any], doc_data: Dict
     if not merged.get("approval_date") or str(merged.get("approval_date")).strip() in ["-", "미상"]:
         merged["approval_date"] = "공부상 미기재"
 
-    # 거래가격·거래형태·현관구조·권리금은 매물번호(네이버) 원본 보존 (권리금은 없으면 공란 '')
+    # 거래가격·거래형태·현관구조·관리비·권리금은 매물번호(네이버) 원본 보존 (권리금은 없으면 공란 '')
     if crawled_data:
         if crawled_data.get("price_text"):
             merged["price_text"] = crawled_data["price_text"]
@@ -1463,6 +1706,10 @@ def merge_crawled_and_document_data(crawled_data: Dict[str, Any], doc_data: Dict
             merged["trade_type"] = crawled_data["trade_type"]
         if crawled_data.get("entrance_type"):
             merged["entrance_type"] = crawled_data["entrance_type"]
+        if crawled_data.get("maintenance_fee"):
+            merged["maintenance_fee"] = crawled_data["maintenance_fee"]
+        if crawled_data.get("maintenance_detail"):
+            merged["maintenance_detail"] = crawled_data["maintenance_detail"]
         merged["premium_fee"] = str(crawled_data.get("premium_fee") or "").strip()
     elif "premium_fee" not in merged:
         merged["premium_fee"] = ""
@@ -1567,19 +1814,27 @@ def parse_land_use_plan(text: str) -> Dict[str, Any]:
     토지이용계획확인원(토지e음, 일사편리, 정부24) 텍스트에서 14번 점검항목인
     - 용도지역 (zone_region: 일반상업지역, 준주거지역 등)
     - 용도지구/구역 (zone_district: 방화지구, 지구단위계획구역, 가로구역최고높이제한지역 등)
-    을 완벽히 분리 추출하여 상가 14번 점검표에 올바르게 반영합니다.
+    을 확인도면 범례·2페이지 이후 행위제한 안내와 완벽히 격리하여 정확히 추출합니다.
     """
     res = {}
 
-    loc_match = re.search(r"(?:소재지|신청지|대지위치)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
-    if loc_match:
-        res["location"] = clean_val(loc_match.group(1))
+    loc_match = re.search(r"(?:소재지|소\s*재\s*지|신청지|대지위치)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
+    loc_val = _sanitize_location_str(clean_val(loc_match.group(1))) if loc_match else ""
+    if not loc_val or _is_road_address(loc_val):
+        fb_jibun, _ = _extract_korean_addresses_fallback(text)
+        fb_jibun = _sanitize_location_str(fb_jibun)
+        if fb_jibun and _has_jibun_dong(fb_jibun):
+            loc_val = fb_jibun
+    if loc_val:
+        res["location"] = loc_val
+        if _has_jibun_dong(loc_val):
+            res["jibun_address"] = loc_val
 
     jimok_match = re.search(r"(?:지목)\s*[:|]?\s*([가-힣]+)", text)
     if jimok_match:
         res["jimok"] = jimok_match.group(1).strip()
         res["building_use"] = f"토지 (지목: {res['jimok']})"
-        
+
     area_match = re.search(r"(?:면적)\s*[:|]?\s*([\d,.]+)\s*㎡?", text)
     if area_match:
         m2_str = area_match.group(1).replace(",", "").strip()
@@ -1587,12 +1842,11 @@ def parse_land_use_plan(text: str) -> Dict[str, Any]:
         res["area_supply"] = m2_str
         res["area_exclusive"] = m2_str
 
-    # 국토계획법 및 타법령 지정내역 단락 탐색
-    zone_match = re.search(r"(?:국토의\s*계획\s*및\s*이용에\s*관한\s*법률|지역[·\s]*지구\s*등\s*지정여부)[\s\S]{0,350}?" + NEXT_KW, text)
-    raw_zone_text = zone_match.group(0) if zone_match else text
+    # 핵심 수정: '지역·지구 등 지정여부' 구간만 정밀 절단 (확인도면 범례 / 행위제한 / 2페이지 이후 원천 차단!)
+    designation_section = _extract_land_use_designation_section(text)
 
-    # 용도지역과 용도지구/구역 상호 분리 추출
-    reg_val, dist_val = separate_region_and_district(raw_zone_text, text)
+    # 절대로 전체 문서(text)를 2번째 인자로 넘기지 않음! 지정여부 구간만 분석!
+    reg_val, dist_val = separate_region_and_district(designation_section, "")
     if reg_val:
         res["zone_region"] = reg_val
         res["feature_text"] = f"{reg_val} 추천 매물"
@@ -1632,9 +1886,12 @@ def merge_building_and_land_documents(
         if land_use_data.get("land_area") and not merged.get("land_area"):
             merged["land_area"] = land_use_data["land_area"]
 
-        # 소재지가 건축물대장에 없으면 토지이용계획원 주소 보강
-        if not merged.get("location") and land_use_data.get("location"):
-            merged["location"] = land_use_data["location"]
+        # 소재지가 건축물대장에 없거나 도로명주소만 잡힌 경우 토지이용계획원의 지번주소로 우선 보강
+        lu_loc = land_use_data.get("jibun_address") or land_use_data.get("location") or ""
+        if lu_loc and (not merged.get("location") or (_is_road_address(merged.get("location", "")) and _has_jibun_dong(lu_loc))):
+            merged["location"] = lu_loc
+            if _has_jibun_dong(lu_loc):
+                merged["jibun_address"] = lu_loc
 
         # 건축물 면적이 둘 다 전혀 없는 순수 토지인 경우만 토지면적을 보조로 사용
         if not merged.get("area_supply") and not merged.get("area_exclusive"):

@@ -563,6 +563,107 @@ class TestDocumentParser(unittest.TestCase):
         self.assertEqual(biz_item["val"], "")
         self.assertEqual(prem_item["val"], "")
 
+    def test_land_use_legend_isolation_and_ocr_register_fixes(self):
+        """토지이용계획원 범례 오염 원천 차단 + 도로명주소/OCR잡음 배제 + 주구조/사용승인일/관리비 정밀 검증"""
+        from document_parser import (
+            format_location_dong_only,
+            merge_crawled_and_document_data,
+            extract_approval_date,
+        )
+        from naver_crawler import parse_naver_next_hydration
+
+        # 1. 토지이용계획확인원에 확인도면 범례·2페이지 행위제한 안내(모든 용도지역/지구 나열)가 붙어도 실제 필지 지정사항만 추출
+        land_use_with_legend = """
+        토지이용계획확인원
+        소재지: 부산광역시 사상구 괘법동 271-21
+        지목: 대 | 면적: 215.4㎡
+        지역·지구 등 지정여부
+        「국토의 계획 및 이용에 관한 법률」에 따른 지역·지구 등
+        도시지역, 일반상업지역, 가로구역별 최고높이 제한지역
+        다른 법령 등에 따른 지역·지구 등
+        가축사육제한구역<가축분뇨의 관리 및 이용에 관한 법률>
+
+        확인도면 (축척 1/1,200)
+        범례: 제1종전용주거지역, 제2종전용주거지역, 제1종일반주거지역, 제2종일반주거지역, 제3종일반주거지역,
+        준주거지역, 중심상업지역, 근린상업지역, 방화지구, 고도지구, 지구단위계획구역, 개발제한구역
+        --- PAGE BREAK ---
+        지역·지구별 행위제한 내용
+        제1종전용주거지역, 제2종전용주거지역, 방화지구, 경관지구 ...
+        """
+        lu_res = parse_land_use_plan(land_use_with_legend)
+        self.assertIn("일반상업지역", lu_res.get("zone_region", ""))
+        self.assertNotIn("제1종전용주거지역", lu_res.get("zone_region", ""))
+        self.assertNotIn("제2종전용주거지역", lu_res.get("zone_region", ""))
+        self.assertIn("가로구역별 최고높이 제한지역", lu_res.get("zone_district", ""))
+        self.assertNotIn("방화지구", lu_res.get("zone_district", ""))
+        self.assertNotIn("고도지구", lu_res.get("zone_district", ""))
+
+        # 2. 도로명주소 + OCR 영문 깨짐 차단 및 지번주소 동까지만 추출
+        self.assertEqual(format_location_dong_only("부산광역시 사상구 사상로224번길 13 (Sartre ane oxice)"), "")
+        self.assertEqual(format_location_dong_only("부산광역시 사상구 사상로224번길 13 (괘법동)"), "부산광역시 사상구 괘법동")
+        self.assertEqual(format_location_dong_only("부산광역시 사상구 덕포동 795 (사상중흥S-클래스 105동)"), "부산광역시 사상구 덕포동")
+
+        # 3. 일반건축물대장 OCR 표 (1980년대 철근콘크리트조, 띄어쓰기 날짜, 도로명+지번 혼재)
+        ocr_bldg = """
+        일반건축물대장(갑)
+        대지위치 | 지번 | 도로명주소
+        부산광역시 사상구 괘법동 | 271-21 | 부산광역시 사상구 사상로224번길 13 (Sartre ane oxice)
+        주구조 | 지붕 | 주용도
+        철근 콘크리트 조 | 슬래브 | 제2종근린생활시설
+        허가일 | 착공일 | 사용승인
+        1988 01 15 | 1988 02 10 | 1988 09 30
+        총주차대수: 2대
+        """
+        b_res = parse_building_register_title(ocr_bldg)
+        self.assertEqual(b_res.get("structure"), "철근콘크리트조")
+        self.assertEqual(b_res.get("approval_date"), "1988년 09월 30일")
+        self.assertIn("근린생활시설", b_res.get("building_use", ""))
+        self.assertEqual(format_location_dong_only(b_res.get("location", "")), "부산광역시 사상구 괘법동")
+        self.assertNotIn("Sartre", b_res.get("location", ""))
+
+        # 4. 크롤링 관리비/세부내역 및 지번주소 보존 (OCR이 도로명주소만 잡았어도 네이버 지번주소 보호)
+        crawled_comm = {
+            "location": "부산광역시 사상구 괘법동",
+            "maintenance_fee": "월 15만 원",
+            "maintenance_detail": "관리규약 등에 따라 부과 (포함항목: 공용, 수도)",
+            "area_exclusive": "57.0",
+        }
+        doc_only_road = {"location": "부산광역시 사상구 사상로224번길 13 (Sartre ane oxice)"}
+        fused_keep = merge_crawled_and_document_data(crawled_comm, doc_only_road)
+        self.assertEqual(fused_keep["location"], "부산광역시 사상구 괘법동")
+        self.assertEqual(fused_keep["maintenance_fee"], "월 15만 원")
+        self.assertEqual(fused_keep["maintenance_detail"], "관리규약 등에 따라 부과 (포함항목: 공용, 수도)")
+
+        # 5. 네이버 hydration 상가 파싱: buildingUse / buildingConjunctionDate / warrantyAmount / legalDivisionNumber
+        import json
+        payload = {
+            "queries": [
+                {
+                    "queryKey": ["getArticleKeyQueryOptions", {"articleNumber": "2663594696"}],
+                    "state": {"data": {"result": {"type": {"tradeType": "B2"}, "address": {"legalDivisionNumber": "2653010400"}}}}
+                },
+                {
+                    "queryKey": ["getArticleBasicInfoQueryOptions", {"articleNumber": "2663594696"}],
+                    "state": {"data": {"result": {
+                        "priceInfo": {"tradeType": "B2", "warrantyAmount": 30000000, "rentAmount": 1500000},
+                        "detailInfo": {
+                            "facilityInfo": {"buildingConjunctionDate": "19880930", "totalParkingCount": 2},
+                            "articleDetailInfo": {"articleName": "일반상가", "buildingUse": "제2종 근린생활시설"},
+                            "spaceInfo": {"floorInfo": {"targetFloor": "1", "totalFloor": "4"}, "direction": "EE"},
+                            "sizeInfo": {"supplySpace": 57.0, "exclusiveSpace": 57.0},
+                        }
+                    }}}
+                }
+            ]
+        }
+        escaped = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).replace("\\", "\\\\").replace('"', '\\"')
+        fake_html = f'<script>self.__next_f.push([1,"{escaped}"])</script>'
+        hyd = parse_naver_next_hydration(fake_html)
+        self.assertEqual(hyd.get("building_use"), "제2종 근린생활시설")
+        self.assertEqual(hyd.get("approval_date"), "1988년 09월 30일")
+        self.assertEqual(hyd.get("location"), "부산광역시 사상구 괘법동")
+        self.assertEqual(hyd.get("price_text"), "보증금 3,000만원 / 월세 150만원")
+
 
 if __name__ == "__main__":
     unittest.main()
