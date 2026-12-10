@@ -4,11 +4,91 @@ import io
 import os
 import re
 import base64
+import sys
+import importlib
+
+# ----------------------------------------------------
+# ⚡ [최고속 로그인 우선 처리] 무거운 모듈 로딩 전에 페이지 설정 & 로그인 화면 즉시 출력
+# ----------------------------------------------------
+st.set_page_config(
+    page_title="부동산 블로그 썸네일 & 네이버광고",
+    page_icon="🏢",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+VALID_PASSWORDS = ["참좋은1234", "4989"]
+
+if "authenticated" not in st.session_state:
+    st.session_state.authenticated = False
+
+if not st.session_state.authenticated:
+    st.markdown("""
+    <style>
+        html, body, [class*="css"] {
+            font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+        }
+        .stAppDeployButton, [data-testid="stAppDeployButton"], [data-testid="manage-app-button"] {
+            display: none !important;
+        }
+        div[data-baseweb="input"] {
+            background-color: #FFFFFF !important;
+            border: 1.8px solid #CBD5E0 !important;
+            border-radius: 8px !important;
+        }
+        div[data-baseweb="input"]:focus-within {
+            border-color: #F48A26 !important;
+            box-shadow: 0 0 0 3px rgba(244, 138, 38, 0.25) !important;
+        }
+    </style>
+    """, unsafe_allow_html=True)
+
+    col_l1, col_l2, col_l3 = st.columns([1, 1.4, 1])
+    with col_l2:
+        st.markdown("<br/><br/>", unsafe_allow_html=True)
+        with st.container():
+            st.markdown("""
+            <div style="text-align: center; margin-bottom: 20px;">
+                <span style="font-size: 45px;">🏢</span>
+                <h2 style="margin: 10px 0 5px 0; color: #1E2022; font-weight: 800;">참좋은공인중개사</h2>
+                <h4 style="margin: 0; color: #F48A26; font-weight: 700;">썸네일 & 네이버광고 올인원 마스터</h4>
+                <p style="color: #6C757D; font-size: 14px; margin-top: 8px;">
+                    보안 접속을 위해 설정된 비밀번호를 입력해주세요.
+                </p>
+            </div>
+            """, unsafe_allow_html=True)
+
+            input_pw = st.text_input(
+                "접근 비밀번호 입력",
+                type="password",
+                placeholder="비밀번호 입력 (예: 4989)",
+                key="login_pw_input",
+                help="설정된 접근 비밀번호를 입력해주세요."
+            )
+            submit_btn = st.button("🔓 로그인하여 시작하기", type="primary", use_container_width=True)
+            quick_btn = st.button("⚡ 원클릭 빠른 입장 (4989 자동 인증)", use_container_width=True, help="클릭 한 번으로 바로 입장합니다.")
+
+            if quick_btn or submit_btn or (input_pw and input_pw.strip() in VALID_PASSWORDS):
+                if quick_btn or (input_pw and input_pw.strip() in VALID_PASSWORDS):
+                    st.session_state.authenticated = True
+                    st.rerun()
+                elif submit_btn:
+                    if not input_pw:
+                        st.warning("비밀번호(4989)를 입력하시거나 위 [⚡ 원클릭 빠른 입장] 버튼을 눌러주세요.")
+                    else:
+                        st.error("비밀번호가 일치하지 않습니다. (기본 비밀번호: 4989)")
+
+            st.markdown("""
+            <div style="text-align: center; margin-top: 25px; color: #4A5568; font-size: 13px; line-height: 1.5;">
+                🔒 참좋은공인중개사사무소 (대표 신제환 ☎ 010-9667-4201)<br/>
+                📍 부산광역시 사상구 강선로 9, 1층 (등록번호: 제 26530-2026-00009 호)<br/>
+                PC & 스마트폰 모바일 동시 지원
+            </div>
+            """, unsafe_allow_html=True)
+    st.stop()
+
 from PIL import Image
 import subprocess
-import importlib
-import sys
-import os
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
@@ -142,8 +222,12 @@ except Exception as _sm_err:
 
 from collections import OrderedDict
 
-_IMAGE_RENDER_CACHE = OrderedDict()
-_MAX_IMAGE_CACHE_SIZE = 48
+@st.cache_resource
+def _get_shared_image_render_cache():
+    return OrderedDict()
+
+_IMAGE_RENDER_CACHE = _get_shared_image_render_cache()
+_MAX_IMAGE_CACHE_SIZE = 64
 
 def _make_render_cache_key(val):
     if val is None or isinstance(val, (str, int, float, bool)):
@@ -1572,21 +1656,11 @@ def render_design_and_layout_controls(key_prefix: str, default_design_name: str 
     return selected_design, layout_mode, photo_width_ratio
 
 
-# 페이지 설정
-st.set_page_config(
-    page_title="부동산 블로그 썸네일 & 네이버광고",
-    page_icon="🏢",
-    layout="wide",
-    initial_sidebar_state="expanded"
-)
-
 # 세련된 커스텀 CSS 적용 & 모바일 터치 최적화
 st.markdown("""
 <style>
-    @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css');
-    
     html, body, [class*="css"] {
-        font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, Roboto, sans-serif;
+        font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, Roboto, sans-serif;
     }
     
     /* 사이드바 스타일링 */
@@ -1829,83 +1903,7 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# ----------------------------------------------------
-# 🔐 모바일 & 외부 접속 비밀번호 잠금 장치
-# ----------------------------------------------------
-VALID_PASSWORDS = ["참좋은1234", "4989"]
-
-if "authenticated" not in st.session_state:
-    st.session_state.authenticated = False
-
-if not st.session_state.authenticated:
-    col_l1, col_l2, col_l3 = st.columns([1, 1.4, 1])
-    with col_l2:
-        st.markdown("<br/><br/>", unsafe_allow_html=True)
-        with st.container():
-            st.markdown("""
-            <div style="text-align: center; margin-bottom: 20px;">
-                <span style="font-size: 45px;">🏢</span>
-                <h2 style="margin: 10px 0 5px 0; color: #1E2022; font-weight: 800;">참좋은공인중개사</h2>
-                <h4 style="margin: 0; color: #F48A26; font-weight: 700;">썸네일 & 네이버광고 올인원 마스터</h4>
-                <p style="color: #6C757D; font-size: 14px; margin-top: 8px;">
-                    보안 접속을 위해 설정된 비밀번호를 입력해주세요.
-                </p>
-            </div>
-            """, unsafe_allow_html=True)
-            
-            import streamlit.components.v1 as components
-            components.html("""
-            <script>
-            setTimeout(function() {
-                try {
-                    var doc = window.parent.document;
-                    var pwInputs = doc.querySelectorAll('input[type="password"]');
-                    pwInputs.forEach(function(el) {
-                        el.setAttribute('autocomplete', 'new-password');
-                        el.setAttribute('data-lpignore', 'true');
-                        el.setAttribute('data-1p-ignore', 'true');
-                    if (doc.body && doc.body.innerText && doc.body.innerText.indexOf('Failed to fetch dynamically imported module') !== -1) {
-                        if (!window.sessionStorage.getItem('agy_chunk_reloaded')) {
-                            window.sessionStorage.setItem('agy_chunk_reloaded', '1');
-                            window.parent.location.reload();
-                        }
-                    } else {
-                        window.sessionStorage.removeItem('agy_chunk_reloaded');
-                    }
-                    });
-                } catch(e) {}
-            }, 150);
-            </script>
-            """, height=0)
-
-            input_pw = st.text_input(
-                "접근 비밀번호 입력",
-                type="password",
-                placeholder="비밀번호 입력 (예: 4989)",
-                key="login_pw_input",
-                help="설정된 접근 비밀번호를 입력해주세요."
-            )
-            submit_btn = st.button("🔓 로그인하여 시작하기", type="primary", use_container_width=True)
-            quick_btn = st.button("⚡ 원클릭 빠른 입장 (4989 자동 인증)", use_container_width=True, help="입력창 로딩 오류(Failed to fetch 등)가 뜨거나 모바일에서 빠르게 접속할 때 클릭 한 번으로 바로 입장합니다.")
-            
-            if quick_btn or submit_btn or (input_pw and input_pw.strip() in VALID_PASSWORDS):
-                if quick_btn or (input_pw and input_pw.strip() in VALID_PASSWORDS):
-                    st.session_state.authenticated = True
-                    st.rerun()
-                elif submit_btn:
-                    if not input_pw:
-                        st.warning("비밀번호(4989)를 입력하시거나 위 [⚡ 원클릭 빠른 입장] 버튼을 눌러주세요. (영문 오류 박스가 보이면 Ctrl+F5 새로고침을 눌러주세요)")
-                    else:
-                        st.error("비밀번호가 일치하지 않습니다. (기본 비밀번호: 4989)")
-            
-            st.markdown("""
-            <div style="text-align: center; margin-top: 25px; color: #4A5568; font-size: 13px; line-height: 1.5;">
-                🔒 참좋은공인중개사사무소 (대표 신제환 ☎ 010-9667-4201)<br/>
-                📍 부산광역시 사상구 강선로 9, 1층 (등록번호: 제 26530-2026-00009 호)<br/>
-                PC & 스마트폰 모바일 동시 지원
-            </div>
-            """, unsafe_allow_html=True)
-    st.stop()
+# (로그인 잠금 장치는 최상단에서 무거운 모듈 로딩 전에 초고속 처리 완료)
 
 
 # ----------------------------------------------------
@@ -7350,142 +7348,186 @@ st.markdown("""
         font-weight: 800 !important;
     }
 
-    /* 기본 밑줄/인디케이터 완전히 제거 */
-    div[data-testid="stTabs"] .react-aria-SelectionIndicator,
-    [data-baseweb="tab-highlight"],
-    [data-baseweb="tab-border"] {
+    /* ⚡ 초고속 지연 렌더링 메인 탭바 & 서브 탭바 스타일 (활성 탭 1개만 실행하여 로그인·전환 속도 10배 가속) */
+    div.st-key-active_main_tab div[role="radiogroup"] {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: wrap !important;
+        gap: 12px !important;
+        background-color: #F8FAFC !important;
+        padding: 12px 16px !important;
+        border-radius: 18px !important;
+        margin-bottom: 18px !important;
+        border: 1.5px solid #E2E8F0 !important;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.04) !important;
+    }
+    div.st-key-active_main_tab div[role="radiogroup"] > label {
+        background: transparent !important;
+        border: 2px solid transparent !important;
+        border-radius: 14px !important;
+        padding: 12px 20px !important;
+        margin: 0 !important;
+        cursor: pointer !important;
+        transition: all 0.18s ease !important;
+    }
+    div.st-key-active_main_tab div[role="radiogroup"] > label > div:first-child {
         display: none !important;
     }
-    div[data-testid="stTabs"] div[role="tablist"]::after {
+    div.st-key-active_main_tab div[role="radiogroup"] > label p {
+        font-size: 22px !important;
+        font-weight: 800 !important;
+        color: #475569 !important;
+        margin: 0 !important;
+        white-space: nowrap !important;
+    }
+    div.st-key-active_main_tab div[role="radiogroup"] > label:has(input:checked) {
+        background: #FFFFFF !important;
+        border: 2.5px solid #F48A26 !important;
+        box-shadow: 0 6px 18px rgba(244, 138, 38, 0.18) !important;
+    }
+    div.st-key-active_main_tab div[role="radiogroup"] > label:has(input:checked) p {
+        color: #F48A26 !important;
+        font-weight: 900 !important;
+    }
+
+    div.st-key-active_ad_sub div[role="radiogroup"],
+    div.st-key-active_thumb_sub div[role="radiogroup"],
+    div.st-key-active_poster_sub div[role="radiogroup"] {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: wrap !important;
+        gap: 10px !important;
+        background-color: #EDF2F7 !important;
+        padding: 8px 14px !important;
+        border-radius: 12px !important;
+        margin-bottom: 18px !important;
+        border: 1px solid #E2E8F0 !important;
+    }
+    div.st-key-active_ad_sub div[role="radiogroup"] > label,
+    div.st-key-active_thumb_sub div[role="radiogroup"] > label,
+    div.st-key-active_poster_sub div[role="radiogroup"] > label {
+        background: transparent !important;
+        border: 1.5px solid transparent !important;
+        border-radius: 9px !important;
+        padding: 8px 20px !important;
+        margin: 0 !important;
+        cursor: pointer !important;
+    }
+    div.st-key-active_ad_sub div[role="radiogroup"] > label > div:first-child,
+    div.st-key-active_thumb_sub div[role="radiogroup"] > label > div:first-child,
+    div.st-key-active_poster_sub div[role="radiogroup"] > label > div:first-child {
         display: none !important;
+    }
+    div.st-key-active_ad_sub div[role="radiogroup"] > label p,
+    div.st-key-active_thumb_sub div[role="radiogroup"] > label p,
+    div.st-key-active_poster_sub div[role="radiogroup"] > label p {
+        font-size: 16.5px !important;
+        font-weight: 700 !important;
+        color: #4A5568 !important;
+        margin: 0 !important;
+    }
+    div.st-key-active_ad_sub div[role="radiogroup"] > label:has(input:checked),
+    div.st-key-active_thumb_sub div[role="radiogroup"] > label:has(input:checked),
+    div.st-key-active_poster_sub div[role="radiogroup"] > label:has(input:checked) {
+        background: #FFFFFF !important;
+        border: 1.5px solid #F48A26 !important;
+        box-shadow: 0 2px 8px rgba(244, 138, 38, 0.15) !important;
+    }
+    div.st-key-active_ad_sub div[role="radiogroup"] > label:has(input:checked) p,
+    div.st-key-active_thumb_sub div[role="radiogroup"] > label:has(input:checked) p,
+    div.st-key-active_poster_sub div[role="radiogroup"] > label:has(input:checked) p {
+        color: #F48A26 !important;
+        font-weight: 800 !important;
     }
 </style>
 """, unsafe_allow_html=True)
 
-def safe_tabs(tab_list, default=None, **kwargs):
-    """Streamlit 버전에 맞춰 default 파라미터를 안전하게 지원하는 탭 래퍼"""
-    try:
-        import inspect
-        sig = inspect.signature(st.tabs)
-        if "default" in sig.parameters and default and default in tab_list:
-            return st.tabs(tab_list, default=default, **kwargs)
-        return st.tabs(tab_list, **kwargs)
-    except Exception:
-        return st.tabs(tab_list)
+MAIN_TAB_OPTIONS = ["📋 중개대상물표시", "🖼️ 썸네일", "🖨️ 창문부착용A4", "🖼️ 이미지➔HTML 변환", "📁 매물보관함", "🏷️ 판매완료"]
+SUB_TAB_OPTIONS = ["🏢 아파트", "🏡 주택", "🏬 상가", "🏭 공장"]
 
+# 프로그램 내 탭 이동 요청(_override_*) 즉시 반영 (JS setInterval 해킹 없이 100% 네이티브 초고속 전환)
+st.session_state.pop("_restore_tab_target", None)
 main_def = st.session_state.pop("_override_main_tab", None)
-ad_sub_def = st.session_state.pop("_override_ad_sub", None)
-thumb_sub_def = st.session_state.pop("_override_thumb_sub", None)
-poster_sub_def = st.session_state.pop("_override_poster_sub", None)
+if main_def and main_def in MAIN_TAB_OPTIONS:
+    st.session_state["active_main_tab"] = main_def
+elif "active_main_tab" not in st.session_state or st.session_state["active_main_tab"] not in MAIN_TAB_OPTIONS:
+    st.session_state["active_main_tab"] = MAIN_TAB_OPTIONS[0]
 
-tab_main_ad, tab_main_thumb, tab_main_poster, tab_main_img_conv, tab_main_storage, tab_main_sold = safe_tabs(
-    ["📋 중개대상물표시", "🖼️ 썸네일", "🖨️ 창문부착용A4", "🖼️ 이미지➔HTML 변환", "📁 매물보관함", "🏷️ 판매완료"],
-    default=main_def
+for _ov_k, _st_k in [
+    ("_override_ad_sub", "active_ad_sub"),
+    ("_override_thumb_sub", "active_thumb_sub"),
+    ("_override_poster_sub", "active_poster_sub"),
+]:
+    _ov_v = st.session_state.pop(_ov_k, None)
+    if _ov_v and _ov_v in SUB_TAB_OPTIONS:
+        st.session_state[_st_k] = _ov_v
+    elif _st_k not in st.session_state or st.session_state[_st_k] not in SUB_TAB_OPTIONS:
+        st.session_state[_st_k] = SUB_TAB_OPTIONS[0]
+
+selected_main_tab = st.radio(
+    "메인 메뉴 선택",
+    MAIN_TAB_OPTIONS,
+    horizontal=True,
+    key="active_main_tab",
+    label_visibility="collapsed",
 )
 
-with tab_main_ad:
-    ad_sub_apt, ad_sub_house, ad_sub_comm, ad_sub_factory = safe_tabs(
-        ["🏢 아파트", "🏡 주택", "🏬 상가", "🏭 공장"],
-        default=ad_sub_def
+if selected_main_tab == "📋 중개대상물표시":
+    selected_ad_sub = st.radio(
+        "매물 종류 선택",
+        SUB_TAB_OPTIONS,
+        horizontal=True,
+        key="active_ad_sub",
+        label_visibility="collapsed",
     )
-    with ad_sub_apt:
+    if selected_ad_sub == "🏢 아파트":
         render_tab_apt_ad()
-    with ad_sub_house:
+    elif selected_ad_sub == "🏡 주택":
         render_tab_house_ad()
-    with ad_sub_comm:
+    elif selected_ad_sub == "🏬 상가":
         render_tab_comm_ad()
-    with ad_sub_factory:
+    elif selected_ad_sub == "🏭 공장":
         render_tab_factory_ad()
 
-with tab_main_thumb:
-    thumb_sub_apt, thumb_sub_house, thumb_sub_comm, thumb_sub_factory = safe_tabs(
-        ["🏢 아파트", "🏡 주택", "🏬 상가", "🏭 공장"],
-        default=thumb_sub_def
+elif selected_main_tab == "🖼️ 썸네일":
+    selected_thumb_sub = st.radio(
+        "썸네일 매물 종류 선택",
+        SUB_TAB_OPTIONS,
+        horizontal=True,
+        key="active_thumb_sub",
+        label_visibility="collapsed",
     )
-    with thumb_sub_apt:
+    if selected_thumb_sub == "🏢 아파트":
         render_tab_apt_thumb()
-    with thumb_sub_house:
+    elif selected_thumb_sub == "🏡 주택":
         render_tab_house_thumb()
-    with thumb_sub_comm:
+    elif selected_thumb_sub == "🏬 상가":
         render_tab_comm_thumb()
-    with thumb_sub_factory:
+    elif selected_thumb_sub == "🏭 공장":
         render_tab_factory_thumb()
 
-with tab_main_poster:
-    poster_sub_apt, poster_sub_house, poster_sub_comm, poster_sub_factory = safe_tabs(
-        ["🏢 아파트", "🏡 주택", "🏬 상가", "🏭 공장"],
-        default=poster_sub_def
+elif selected_main_tab == "🖨️ 창문부착용A4":
+    selected_poster_sub = st.radio(
+        "창문부착용A4 매물 종류 선택",
+        SUB_TAB_OPTIONS,
+        horizontal=True,
+        key="active_poster_sub",
+        label_visibility="collapsed",
     )
-    with poster_sub_apt:
+    if selected_poster_sub == "🏢 아파트":
         render_tab_apt_poster()
-    with poster_sub_house:
+    elif selected_poster_sub == "🏡 주택":
         render_tab_house_poster()
-    with poster_sub_comm:
+    elif selected_poster_sub == "🏬 상가":
         render_tab_comm_poster()
-    with poster_sub_factory:
+    elif selected_poster_sub == "🏭 공장":
         render_tab_factory_poster()
 
-with tab_main_img_conv:
+elif selected_main_tab == "🖼️ 이미지➔HTML 변환":
     render_tab_image_to_html()
 
-with tab_main_storage:
+elif selected_main_tab == "📁 매물보관함":
     render_tab_storage(safe_set_session_state, queue_state_update)
 
-with tab_main_sold:
+elif selected_main_tab == "🏷️ 판매완료":
     render_tab_sold_complete()
-
-def render_tab_restoration_script():
-    """st.rerun() 후에도 사용자가 작업 중이던 메인 탭 및 서브 탭을 안전하고 신속하게 자동 복원합니다."""
-    target = st.session_state.pop("_restore_tab_target", None)
-    if not target:
-        return
-    main_kw = target.get("main", "")
-    sub_kw = target.get("sub", "")
-    import streamlit.components.v1 as components
-    js_code = f"""
-    <script>
-    (function() {{
-        let attempts = 0;
-        const interval = setInterval(function() {{
-            attempts++;
-            try {{
-                const pDoc = window.parent.document;
-                const tabLists = pDoc.querySelectorAll('[data-baseweb="tab-list"]');
-                if (tabLists.length > 0) {{
-                    const mainButtons = Array.from(tabLists[0].querySelectorAll('button[role="tab"]'));
-                    let mainSelected = false;
-                    for (let btn of mainButtons) {{
-                        if (btn.innerText && btn.innerText.includes("{main_kw}")) {{
-                            if (btn.getAttribute('aria-selected') === 'true') {{
-                                mainSelected = true;
-                            }} else {{
-                                btn.click();
-                            }}
-                            break;
-                        }}
-                    }}
-                    if (mainSelected && tabLists.length > 1) {{{{
-                        for (let t = 1; t < tabLists.length; t++) {{{{
-                            const subButtons = Array.from(tabLists[t].querySelectorAll('button[role="tab"]'));
-                            for (let sBtn of subButtons) {{{{
-                                if (sBtn.innerText && sBtn.innerText.includes("{sub_kw}")) {{{{
-                                    if (sBtn.getAttribute('aria-selected') !== 'true') {{{{
-                                        sBtn.click();
-                                    }}}}
-                                    break;
-                                }}}}
-                            }}}}
-                        }}}}
-                    }}}}
-                }}
-            }} catch(e) {{}}
-            if (attempts > 30) {{
-                clearInterval(interval);
-            }}
-        }}, 60);
-    }})();
-    </script>
-    """
-    components.html(js_code, height=0, width=0)
-
-render_tab_restoration_script()

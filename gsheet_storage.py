@@ -11,17 +11,41 @@
 import os
 import re
 import json
+import time
 import datetime
 from typing import Dict, Any, List, Tuple, Optional
 
-try:
-    import gspread
-    from google.oauth2.service_account import Credentials
-    HAS_GSHEET_LIBS = True
-except ImportError:
-    gspread = None
-    Credentials = None
-    HAS_GSHEET_LIBS = False
+# gspread / google-auth는 실제 보관함 사용 시에만 지연 로딩(Lazy Import)하여 앱 로그인 속도를 대폭 단축합니다.
+gspread = None
+Credentials = None
+HAS_GSHEET_LIBS = None
+
+_WS_CACHE: Dict[str, Any] = {"key": None, "ws": None, "ts": 0.0}
+_RECORDS_CACHE: Dict[str, Any] = {"records": None, "ts": 0.0}
+_WS_CACHE_TTL = 600.0
+_RECORDS_CACHE_TTL = 60.0
+
+
+def _ensure_gsheet_libs() -> bool:
+    global gspread, Credentials, HAS_GSHEET_LIBS
+    if HAS_GSHEET_LIBS is None:
+        try:
+            import gspread as _gspread
+            from google.oauth2.service_account import Credentials as _Credentials
+            gspread = _gspread
+            Credentials = _Credentials
+            HAS_GSHEET_LIBS = True
+        except ImportError:
+            gspread = None
+            Credentials = None
+            HAS_GSHEET_LIBS = False
+    return bool(HAS_GSHEET_LIBS)
+
+
+def invalidate_gsheet_cache():
+    """저장·삭제·상태변경 또는 수동 새로고침 시 시트 목록 캐시를 즉시 비웁니다."""
+    _RECORDS_CACHE["records"] = None
+    _RECORDS_CACHE["ts"] = 0.0
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 WORKSHEET_NAME = "매물보관함"
@@ -190,20 +214,29 @@ def load_gsheet_config() -> Tuple[str, str, Optional[Dict[str, Any]]]:
 
 def is_gsheet_configured() -> bool:
     """구글 시트 영구 보관함 설정이 완료되어 있는지 여부를 반환합니다."""
-    if not HAS_GSHEET_LIBS:
-        return False
     sheet_id, _, sa_dict = load_gsheet_config()
-    return bool(sheet_id and sa_dict)
+    if not (sheet_id and sa_dict):
+        return False
+    return _ensure_gsheet_libs()
 
 
 def _get_worksheet():
-    """인증된 gspread 워크시트('매물보관함')를 반환하고 헤더를 자동 초기화합니다."""
-    if not HAS_GSHEET_LIBS:
+    """인증된 gspread 워크시트('매물보관함')를 반환하고 헤더를 자동 초기화합니다. (10분 메모리 캐시 적용)"""
+    if not _ensure_gsheet_libs():
         raise RuntimeError("gspread / google-auth 패키지가 설치되지 않았습니다.")
 
     sheet_id, _, sa_dict = load_gsheet_config()
     if not sheet_id or not sa_dict:
         raise RuntimeError("구글 시트 URL 또는 서비스 계정 키가 설정되지 않았습니다.")
+
+    cache_key = (sheet_id, str(sa_dict.get("client_email", "")))
+    now = time.time()
+    if (
+        _WS_CACHE.get("key") == cache_key
+        and _WS_CACHE.get("ws") is not None
+        and (now - _WS_CACHE.get("ts", 0.0)) < _WS_CACHE_TTL
+    ):
+        return _WS_CACHE["ws"]
 
     creds = Credentials.from_service_account_info(sa_dict, scopes=SCOPES)
     gc = gspread.authorize(creds)
@@ -229,6 +262,9 @@ def _get_worksheet():
     if header_row[:len(SHEET_HEADERS)] != SHEET_HEADERS:
         ws.update(values=[SHEET_HEADERS], range_name="A1:K1")
 
+    _WS_CACHE["key"] = cache_key
+    _WS_CACHE["ws"] = ws
+    _WS_CACHE["ts"] = now
     return ws
 
 
@@ -271,12 +307,9 @@ def _diagnose_missing_sa() -> str:
 
 def check_gsheet_connection() -> Tuple[bool, str, str]:
     """
-    구글 시트 연결 상태를 점검합니다.
+    구글 시트 연결 상태를 점검합니다. (캐시된 목록이 있으면 추가 API 호출 없이 즉시 반환)
     반환: (연결여부, 안내메시지, 시트URL)
     """
-    if not HAS_GSHEET_LIBS:
-        return False, "gspread 라이브러리 설치 대기 중", ""
-
     sheet_id, sheet_url, sa_dict = load_gsheet_config()
     if not sa_dict and not sheet_id:
         return False, "구글 시트 미설정 (Streamlit Secrets에 서비스 계정과 시트 주소를 등록해 주세요)", ""
@@ -284,9 +317,20 @@ def check_gsheet_connection() -> Tuple[bool, str, str]:
         return False, _diagnose_missing_sa(), sheet_url
     if not sheet_id:
         return False, "구글 시트 주소(GOOGLE_SHEET_URL) 미설정", ""
+    if not _ensure_gsheet_libs():
+        return False, "gspread 라이브러리 설치 대기 중", sheet_url
+
+    # 최근 60초 이내 조회된 목록 캐시가 있으면 중복 네트워크 호출 0회로 즉시 반환
+    now = time.time()
+    if _RECORDS_CACHE.get("records") is not None and (now - _RECORDS_CACHE.get("ts", 0.0)) < _RECORDS_CACHE_TTL:
+        cnt = len(_RECORDS_CACHE["records"])
+        return True, f"구글 드라이브(구글 시트) 영구 보관함 연동됨 · 보관 {cnt}건", sheet_url
 
     sa_email = sa_dict.get("client_email", "")
     try:
+        ok_list, recs = gsheet_list_records(force_refresh=True)
+        if ok_list:
+            return True, f"구글 드라이브(구글 시트) 영구 보관함 연동됨 · 보관 {len(recs)}건", sheet_url
         ws = _get_worksheet()
         all_rows = ws.col_values(1)
         count = max(0, len([r for r in all_rows[1:] if str(r).strip()]))
@@ -347,6 +391,7 @@ def gsheet_save_record(filename: str, record_payload: Dict[str, Any]) -> Tuple[b
             ws.update(values=[row_values], range_name=f"A{target_row_idx}:K{target_row_idx}")
         else:
             ws.append_row(row_values, value_input_option="RAW")
+        invalidate_gsheet_cache()
         return True, f"매물 [{filename}] 구글 시트 영구 보관 완료!"
     except Exception as e:
         return False, f"구글 시트 저장 실패: {e}"
@@ -361,8 +406,15 @@ def _parse_saved_ts(saved_at: str) -> float:
     return 0.0
 
 
-def gsheet_list_records() -> Tuple[bool, List[Dict[str, Any]]]:
-    """구글 시트에 저장된 전체 매물 목록을 최신순으로 반환합니다."""
+def gsheet_list_records(force_refresh: bool = False) -> Tuple[bool, List[Dict[str, Any]]]:
+    """구글 시트에 저장된 전체 매물 목록을 최신순으로 반환합니다. (60초 캐시 적용)"""
+    now = time.time()
+    if (
+        not force_refresh
+        and _RECORDS_CACHE.get("records") is not None
+        and (now - _RECORDS_CACHE.get("ts", 0.0)) < _RECORDS_CACHE_TTL
+    ):
+        return True, list(_RECORDS_CACHE["records"])
     try:
         ws = _get_worksheet()
         all_rows = ws.get_all_values()
@@ -413,6 +465,8 @@ def gsheet_list_records() -> Tuple[bool, List[Dict[str, Any]]]:
                 rec_entry["_raw_record"] = raw_obj
             records.append(rec_entry)
         records.sort(key=lambda x: x["mtime"], reverse=True)
+        _RECORDS_CACHE["records"] = list(records)
+        _RECORDS_CACHE["ts"] = now
         return True, records
     except Exception:
         return False, []
@@ -446,6 +500,7 @@ def gsheet_delete_record(filename: str) -> Tuple[bool, str]:
                 continue
             if str(val).strip() == filename:
                 ws.delete_rows(idx)
+                invalidate_gsheet_cache()
                 return True, f"매물 [{filename}] 구글 시트에서 삭제 완료!"
         return False, "구글 시트에 해당 파일이 없습니다."
     except Exception as e:
@@ -472,6 +527,7 @@ def gsheet_update_status(filename: str, new_status: str) -> Tuple[bool, str]:
                     except Exception:
                         pass
                 ws.update(values=[padded[:len(SHEET_HEADERS)]], range_name=f"A{idx}:K{idx}")
+                invalidate_gsheet_cache()
                 return True, f"상태 [{new_status}] 변경 완료!"
         return False, "구글 시트에 해당 파일이 없습니다."
     except Exception as e:

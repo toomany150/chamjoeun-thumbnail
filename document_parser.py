@@ -14,23 +14,38 @@ import tempfile
 import subprocess
 from typing import Dict, Any, Tuple, Optional, List
 
-try:
-    import pdfplumber
-    HAS_PDFPLUMBER = True
-except ImportError:
-    HAS_PDFPLUMBER = False
+# 무거운 PDF/OCR 라이브러리는 앱 초기 구동(로그인) 속도를 10배 이상 높이기 위해 실제 PDF 분석 시 지연 로딩(Lazy Import)합니다.
+pdfplumber = None
+pypdfium2 = None
+pytesseract = None
+HAS_PDFPLUMBER = None
+HAS_PYPDFIUM2 = None
+HAS_PYTESSERACT = None
 
-try:
-    import pypdfium2
-    HAS_PYPDFIUM2 = True
-except ImportError:
-    HAS_PYPDFIUM2 = False
 
-try:
-    import pytesseract
-    HAS_PYTESSERACT = True
-except ImportError:
-    HAS_PYTESSERACT = False
+def _ensure_pdf_libs():
+    global pdfplumber, pypdfium2, pytesseract, HAS_PDFPLUMBER, HAS_PYPDFIUM2, HAS_PYTESSERACT
+    if HAS_PDFPLUMBER is None:
+        try:
+            import pdfplumber as _pdfplumber
+            pdfplumber = _pdfplumber
+            HAS_PDFPLUMBER = True
+        except ImportError:
+            HAS_PDFPLUMBER = False
+    if HAS_PYPDFIUM2 is None:
+        try:
+            import pypdfium2 as _pypdfium2
+            pypdfium2 = _pypdfium2
+            HAS_PYPDFIUM2 = True
+        except ImportError:
+            HAS_PYPDFIUM2 = False
+    if HAS_PYTESSERACT is None:
+        try:
+            import pytesseract as _pytesseract
+            pytesseract = _pytesseract
+            HAS_PYTESSERACT = True
+        except ImportError:
+            HAS_PYTESSERACT = False
 
 
 def _ocr_images_windows_native(image_paths: List[str]) -> List[str]:
@@ -108,6 +123,7 @@ foreach ($imgPath in @({ps_paths})) {{
 
 def _extract_pages_via_ocr(pdf_bytes: bytes) -> List[str]:
     """정부24/세움터 보안 인쇄(벡터 아웃라인/이미지) PDF를 고해상도 이미지로 렌더링한 뒤 OCR로 텍스트를 추출합니다."""
+    _ensure_pdf_libs()
     if not HAS_PYPDFIUM2 or not pdf_bytes:
         return []
     pages_ocr = []
@@ -163,6 +179,7 @@ def _extract_pages_via_ocr(pdf_bytes: bytes) -> List[str]:
 
 def extract_pages_text_from_pdf(pdf_file) -> List[str]:
     """PDF 파일에서 페이지별 텍스트 및 표 내용을 추출하며, 보안/이미지 PDF인 경우 자동으로 OCR 분석을 수행합니다."""
+    _ensure_pdf_libs()
     pdf_bytes = None
     if isinstance(pdf_file, (str, bytes)):
         if isinstance(pdf_file, str) and os.path.exists(pdf_file):

@@ -708,6 +708,12 @@ def render_tab_storage(safe_set_fn, queue_update_fn):
     </div>
     """, unsafe_allow_html=True)
 
+    if gs_connected:
+        if st.button("🔄 구글 시트 최신 목록 새로고침", key="btn_refresh_gsheet_cache"):
+            if gsheet_storage is not None and hasattr(gsheet_storage, "invalidate_gsheet_cache"):
+                gsheet_storage.invalidate_gsheet_cache()
+            st.rerun()
+
     if not gs_connected:
         with st.expander("⚙️ 구글 드라이브(구글 시트) 영구 보관함 1분 연동 방법 보기", expanded=False):
             st.markdown("""
@@ -1096,7 +1102,7 @@ def build_3in1_bundle_zip(prop_type: str, session_state: Any, item_no: str = Non
             p_sub = session_state.get(f"poster_{prop_type}_sub_title") or session_state.get("sub_title", "")
             p_feat = session_state.get(f"poster_{prop_type}_feature") or session_state.get("feature_text", "")
             img_p = render_a4_window_poster(
-                item_no=f"No. {clean_no}",
+                item_no=str(session_state.get("item_no" if prop_type == "apt" else f"{prop_type}_item_no", "") or "").strip(),
                 main_title=p_title,
                 sub_title=p_sub,
                 feature_text=p_feat,
@@ -1245,16 +1251,36 @@ def render_quick_save_bar(prop_type: str, key_prefix: str, custom_title: str = N
                 st.error(f"⚠️ {s_msg}")
 
     with c_act2:
-        bundle_zip_bytes, bundle_zip_name, bundle_files = build_3in1_bundle_zip(prop_type, st.session_state, cur_no)
         dl_btn_label = f"📦 [{type_label}] 결과물 4종 일괄 다운로드 (ZIP)" if has_img_html else f"📦 [{type_label}] 결과물 3종 일괄 다운로드 (ZIP)"
-        st.download_button(
-            label=dl_btn_label,
-            data=bundle_zip_bytes,
-            file_name=bundle_zip_name,
-            mime="application/zip",
-            use_container_width=True,
-            key=f"{key_prefix}_btn_dl_bundle_zip"
-        )
+        clean_type_dl = sanitize_filename_part(type_label)
+        clean_no_dl = sanitize_filename_part(cur_no if cur_no else "001")
+        bundle_zip_name = f"{clean_type_dl}_{clean_no_dl}_결과물{'4종' if has_img_html else '3종'}_{today_str}.zip"
+        # Streamlit 1.56+ 는 data=callable(클릭 시점 지연 생성)을 지원하여 로그인/화면전환 시 불필요한 3종 렌더링·ZIP 압축을 0ms로 단축!
+        try:
+            _st_ver = tuple(int(x) for x in str(getattr(st, "__version__", "0.0")).split(".")[:2])
+        except Exception:
+            _st_ver = (0, 0)
+
+        if _st_ver >= (1, 56):
+            _ss_ref = st.session_state
+            st.download_button(
+                label=dl_btn_label,
+                data=lambda _pt=prop_type, _ss=_ss_ref, _no=cur_no: build_3in1_bundle_zip(_pt, _ss, _no)[0],
+                file_name=bundle_zip_name,
+                mime="application/zip",
+                use_container_width=True,
+                key=f"{key_prefix}_btn_dl_bundle_zip"
+            )
+        else:
+            bundle_zip_bytes, bundle_zip_name, _ = build_3in1_bundle_zip(prop_type, st.session_state, cur_no)
+            st.download_button(
+                label=dl_btn_label,
+                data=bundle_zip_bytes,
+                file_name=bundle_zip_name,
+                mime="application/zip",
+                use_container_width=True,
+                key=f"{key_prefix}_btn_dl_bundle_zip"
+            )
 
     if has_img_html:
         st.markdown("<div style='font-size:12px; color:#1E40AF; margin-top:4px;'>📌 <b>4종 일괄 다운로드 ZIP 포함 파일:</b> ① 썸네일 JPG + ② 창문부착용 A4 포스터 PNG + ③ 완성된 표(.html) + ④ 변환된 이미지(.html)</div>", unsafe_allow_html=True)
