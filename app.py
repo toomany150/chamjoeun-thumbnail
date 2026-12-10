@@ -7450,6 +7450,20 @@ st.markdown("""
 
 MAIN_TAB_OPTIONS = ["📋 중개대상물표시", "🖼️ 썸네일", "🖨️ 창문부착용A4", "🖼️ 이미지➔HTML 변환", "📁 매물보관함", "🏷️ 판매완료"]
 SUB_TAB_OPTIONS = ["🏢 아파트", "🏡 주택", "🏬 상가", "🏭 공장"]
+_SUB_TO_PROP_CODE = {"🏢 아파트": "apt", "🏡 주택": "house", "🏬 상가": "comm", "🏭 공장": "factory"}
+_SUB_TO_PROP_LABEL = {"🏢 아파트": "아파트", "🏡 주택": "주택", "🏬 상가": "상가", "🏭 공장": "공장"}
+
+
+def _sync_selected_prop_from_ad(sub_val: str = None):
+    """중개대상물표시에서 선택한 매물 종류(아파트/주택/상가/공장)를 썸네일·창문부착용A4·이미지변환·보관함에 즉시 연동합니다."""
+    chosen = sub_val or st.session_state.get("active_ad_sub", SUB_TAB_OPTIONS[0])
+    if chosen not in SUB_TAB_OPTIONS:
+        return
+    st.session_state["active_thumb_sub"] = chosen
+    st.session_state["active_poster_sub"] = chosen
+    st.session_state["img_conv_main_prop_type"] = _SUB_TO_PROP_CODE.get(chosen, "apt")
+    st.session_state["storage_input_prop_type"] = _SUB_TO_PROP_LABEL.get(chosen, "아파트")
+
 
 # 프로그램 내 탭 이동 요청(_override_*) 즉시 반영 (JS setInterval 해킹 없이 100% 네이티브 초고속 전환)
 st.session_state.pop("_restore_tab_target", None)
@@ -7459,8 +7473,14 @@ if main_def and main_def in MAIN_TAB_OPTIONS:
 elif "active_main_tab" not in st.session_state or st.session_state["active_main_tab"] not in MAIN_TAB_OPTIONS:
     st.session_state["active_main_tab"] = MAIN_TAB_OPTIONS[0]
 
+_ov_ad_v = st.session_state.pop("_override_ad_sub", None)
+if _ov_ad_v and _ov_ad_v in SUB_TAB_OPTIONS:
+    st.session_state["active_ad_sub"] = _ov_ad_v
+    _sync_selected_prop_from_ad(_ov_ad_v)
+elif "active_ad_sub" not in st.session_state or st.session_state["active_ad_sub"] not in SUB_TAB_OPTIONS:
+    st.session_state["active_ad_sub"] = SUB_TAB_OPTIONS[0]
+
 for _ov_k, _st_k in [
-    ("_override_ad_sub", "active_ad_sub"),
     ("_override_thumb_sub", "active_thumb_sub"),
     ("_override_poster_sub", "active_poster_sub"),
 ]:
@@ -7468,7 +7488,7 @@ for _ov_k, _st_k in [
     if _ov_v and _ov_v in SUB_TAB_OPTIONS:
         st.session_state[_st_k] = _ov_v
     elif _st_k not in st.session_state or st.session_state[_st_k] not in SUB_TAB_OPTIONS:
-        st.session_state[_st_k] = SUB_TAB_OPTIONS[0]
+        st.session_state[_st_k] = st.session_state.get("active_ad_sub", SUB_TAB_OPTIONS[0])
 
 selected_main_tab = st.radio(
     "메인 메뉴 선택",
@@ -7485,6 +7505,7 @@ if selected_main_tab == "📋 중개대상물표시":
         horizontal=True,
         key="active_ad_sub",
         label_visibility="collapsed",
+        on_change=_sync_selected_prop_from_ad,
     )
     if selected_ad_sub == "🏢 아파트":
         render_tab_apt_ad()
