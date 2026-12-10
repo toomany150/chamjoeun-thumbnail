@@ -21,7 +21,24 @@ import document_parser
 import naver_crawler
 import design_manager
 import storage_manager
-# 매 클릭/렌더링마다 모듈 및 폰트 캐시(@lru_cache)가 초기화되어 속도가 느려지는 현상을 방지하기 위해 importlib.reload 제거
+# GitHub 자동 배포(Streamlit Cloud 핫리로드) 시 파일이 실제로 바뀐 모듈만 1회 안전 리로드 (평소 클릭 시 캐시 100% 유지)
+for _mod in (thumbnail_generator, property_ad_spec, commercial_ad_spec, document_parser, naver_crawler, design_manager, storage_manager):
+    try:
+        _mf = getattr(_mod, "__file__", None)
+        if _mf and os.path.exists(_mf):
+            _mt = os.path.getmtime(_mf)
+            _prev_mt = getattr(_mod, "_loaded_file_mtime", None)
+            _needs_reload = (_prev_mt is not None and _prev_mt != _mt)
+            if _prev_mt is None:
+                if (_mod is document_parser and not hasattr(_mod, "format_commercial_location_dong_only")) or \
+                   (_mod is naver_crawler and not hasattr(_mod, "format_price_manwon")) or \
+                   (_mod is commercial_ad_spec and _mod.DEFAULT_COMMERCIAL_SPEC_LEASE.get("current_use") != ""):
+                    _needs_reload = True
+            if _needs_reload:
+                importlib.reload(_mod)
+            _mod._loaded_file_mtime = os.path.getmtime(_mf)
+    except Exception:
+        pass
 ASSETS_DIR = getattr(thumbnail_generator, "ASSETS_DIR", os.path.join(BASE_DIR, "assets"))
 
 
