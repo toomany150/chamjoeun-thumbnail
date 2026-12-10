@@ -87,6 +87,35 @@ if not st.session_state.authenticated:
             """, unsafe_allow_html=True)
     st.stop()
 
+# 🛡️ [멀티탭 위젯 상태 영구 보존]
+# 활성 탭 1개만 렌더링할 때 비활성 탭의 위젯 키가 Streamlit 자동 정리에 의해 삭제되지 않도록
+# 매 실행 최상단에서 입력·크롤링·디자인 상태 키를 명시적으로 재할당하여 탭 이동 시 데이터 유실을 100% 차단합니다.
+_PERSIST_PREFIXES = (
+    "ad_", "comm_ad_", "comm_lease_", "comm_sale_", "comm_item_no", "comm_thumb_",
+    "comm_office_", "comm_assistant_", "comm_deal_", "comm_input_naver_",
+    "house_ad_", "house_item_no", "house_main_", "house_sub_", "house_feature_",
+    "house_trade_", "house_price_", "house_spec", "house_show_", "house_footer_",
+    "house_office_", "house_assistant_", "house_deal_", "house_input_naver_", "house_thumb_",
+    "factory_ad_", "factory_item_no", "factory_main_", "factory_sub_", "factory_feature_",
+    "factory_trade_", "factory_price_", "factory_spec", "factory_show_", "factory_footer_",
+    "factory_office_", "factory_assistant_", "factory_deal_", "factory_input_naver_", "factory_thumb_",
+    "apt_thumb_", "apt_deal_", "poster_", "item_no", "main_title", "sub_title", "feature_text",
+    "thumb_", "spec_line", "office_tel_input", "assistant_phone_input",
+    "input_naver_", "quick_save_", "storage_input_", "img_conv_main_",
+    "sold_text", "sold_bg_color", "sold_text_color", "sold_opacity", "sold_scale",
+)
+_PERSIST_EXCLUDE_SUBSTRS = (
+    "btn", "uploader", "_pdf", "_file", "_dl", "qsave", "picker_ui", "code_ui",
+)
+for _pk in list(st.session_state.keys()):
+    if _pk.startswith(_PERSIST_PREFIXES) and not any(ex in _pk for ex in _PERSIST_EXCLUDE_SUBSTRS):
+        _pv = st.session_state[_pk]
+        if isinstance(_pv, (str, bool, int, float)):
+            try:
+                st.session_state[_pk] = _pv
+            except Exception:
+                pass
+
 from PIL import Image
 import subprocess
 
