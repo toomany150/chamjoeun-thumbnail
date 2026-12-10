@@ -2339,28 +2339,244 @@ def clear_property_specs():
     safe_set_session_state("spec_line5", "")
 
 def _sync_item_no_widgets(prop_type: str, new_no: str):
-    """신규 매물 크롤링/불러오기 시 썸네일·포스터·보관함·퀵세이브 바의 매물번호 위젯을 모두 즉시 동기화합니다."""
+    """신규 매물 크롤링/불러오기/수동입력 시 썸네일·창문부착용A4·점검표 상단 매물번호·보관함·퀵세이브 바를 모두 즉시 동기화합니다."""
     clean_no = str(new_no or "").strip()
-    if not clean_no:
-        return
     if prop_type == "comm":
         safe_set_session_state("comm_item_no", clean_no)
         safe_set_session_state("poster_comm_item_no", clean_no)
+        safe_set_session_state("ad_comm_item_no_input", clean_no)
     elif prop_type == "house":
         safe_set_session_state("house_item_no", clean_no)
         safe_set_session_state("poster_house_item_no", clean_no)
+        safe_set_session_state("ad_house_item_no_input", clean_no)
     elif prop_type == "factory":
         safe_set_session_state("factory_item_no", clean_no)
         safe_set_session_state("poster_factory_item_no", clean_no)
+        safe_set_session_state("ad_factory_item_no_input", clean_no)
     else:
         safe_set_session_state("item_no", clean_no)
         safe_set_session_state("poster_apt_item_no", clean_no)
+        safe_set_session_state("ad_apt_item_no_input", clean_no)
 
-    safe_set_session_state("quick_save_item_no", clean_no)
-    safe_set_session_state("storage_input_item_no", clean_no)
-    for k in list(st.session_state.keys()):
-        if str(k).endswith("_qsave_no"):
-            safe_set_session_state(k, clean_no)
+    if clean_no:
+        safe_set_session_state("quick_save_item_no", clean_no)
+        safe_set_session_state("storage_input_item_no", clean_no)
+        for k in list(st.session_state.keys()):
+            if str(k).endswith("_qsave_no"):
+                safe_set_session_state(k, clean_no)
+
+
+def _on_ad_item_no_change(prop_type: str):
+    """중개대상물표시 상단 [매물번호 : ] 입력 변경 시 썸네일·창문부착용A4 물건번호로 즉시 동기화"""
+    in_key = f"ad_{prop_type}_item_no_input"
+    new_val = str(st.session_state.get(in_key, "") or "").strip()
+    _sync_item_no_widgets(prop_type, new_val)
+
+
+def render_ad_item_no_field(prop_type: str):
+    """중개대상물표시 점검항목 제목 바로 아래에 [매물번호 : ] 입력칸을 표시 (썸네일·창문부착용A4 연동, 표/카드에는 미표시)"""
+    master_key = "item_no" if prop_type == "apt" else f"{prop_type}_item_no"
+    in_key = f"ad_{prop_type}_item_no_input"
+    sig_key = f"_last_ad_item_no_sig_{prop_type}"
+    cur_master = str(st.session_state.get(master_key, "") or "").strip()
+    if st.session_state.get(sig_key) != cur_master or in_key not in st.session_state:
+        st.session_state[in_key] = cur_master
+        st.session_state[sig_key] = cur_master
+
+    c_lbl, c_inp = st.columns([0.95, 2.55])
+    with c_lbl:
+        st.markdown(
+            "<div style='padding-top:8px; font-weight:800; font-size:14.5px; color:#1A365D;'>🏷️ 매물번호 :</div>",
+            unsafe_allow_html=True,
+        )
+    with c_inp:
+        st.text_input(
+            "매물번호",
+            key=in_key,
+            label_visibility="collapsed",
+            placeholder="예: 2666386401 (썸네일 · 창문부착용A4 물건번호 자동 연동)",
+            on_change=_on_ad_item_no_change,
+            args=(prop_type,),
+        )
+    st.caption("※ 입력한 매물번호는 **썸네일 · 창문부착용A4의 물건번호**로 자동 연동되며, 중개대상물표시 표·카드에는 표시되지 않습니다.")
+
+
+def _sync_apt_ad_to_thumb_poster():
+    """아파트 중개대상물표시 수정 시 썸네일·창문부착용A4 공통 항목을 실시간 자동 반영"""
+    loc = str(st.session_state.get("ad_location", "") or "").strip()
+    if loc and "(" in loc and ")" in loc:
+        m_p = re.search(r"\(([^()]{2,60})\)\s*$", loc)
+        if m_p:
+            inner = m_p.group(1).strip()
+            dong_m = re.search(r"((?:제)?\d+동(?:\s*(?:제)?\d+호)?)$", inner)
+            if dong_m:
+                base_t = inner[:dong_m.start()].strip()
+                sub_t = dong_m.group(1).strip()
+                if base_t:
+                    st.session_state["main_title"] = base_t
+                    st.session_state["poster_apt_main_title"] = base_t
+                if sub_t:
+                    st.session_state["sub_title"] = sub_t
+                    st.session_state["poster_apt_sub_title"] = sub_t
+            elif inner:
+                st.session_state["main_title"] = inner
+                st.session_state["poster_apt_main_title"] = inner
+
+    sup = str(st.session_state.get("ad_area_supply", "") or "").strip()
+    exc = str(st.session_state.get("ad_area_exclusive", "") or "").strip()
+    if exc:
+        st.session_state["spec_line2"] = f"공급 {sup or exc}㎡ / 전용 {exc}㎡"
+
+    fl = str(st.session_state.get("ad_floor_info", "") or "").strip()
+    if fl:
+        st.session_state["spec_line1"] = fl
+
+    rb = str(st.session_state.get("ad_room_bath", "") or "").strip()
+    if rb:
+        st.session_state["spec_line3"] = rb
+
+    tr = str(st.session_state.get("ad_trade_type", "") or "").strip()
+    if tr:
+        st.session_state["thumb_trade_type"] = tr
+        st.session_state["poster_apt_trade_type"] = tr
+
+    pr = str(st.session_state.get("ad_price_text", "") or "").strip()
+    if pr:
+        tp = format_thumb_price(pr)
+        st.session_state["thumb_price_text"] = tp
+        st.session_state["poster_apt_price"] = tp
+
+    dr = str(st.session_state.get("ad_direction", "") or "").strip()
+    if dr:
+        st.session_state["spec_line5"] = normalize_direction_kr(dr)
+
+    mv = str(st.session_state.get("ad_move_in_date", "") or "").strip()
+    if mv:
+        st.session_state["spec_line4"] = mv
+
+    ap = str(st.session_state.get("ad_assistant_phone", "") or "").strip()
+    if ap:
+        st.session_state["assistant_phone_input"] = ap
+
+
+def _sync_comm_ad_to_thumb_poster():
+    """상가 중개대상물표시 수정 시 상가 썸네일·창문부착용A4 공통 항목을 실시간 자동 반영"""
+    tr = str(st.session_state.get("comm_ad_trade_type", "") or "").strip()
+    is_sale = "매매" in tr
+    loc = str(st.session_state.get("comm_ad_location", "") or "").strip()
+    dong_short = ""
+    if loc:
+        dm = re.search(r"([가-힣0-9]+(?:동\d*가|동|읍|면|리))\b", loc)
+        dong_short = dm.group(1) if dm else loc.split()[-1]
+
+    exc = str(st.session_state.get("comm_ad_area_exclusive", "") or "").strip()
+    py_val = ""
+    try:
+        if exc:
+            py_val = f"전용 {round(float(exc.replace(',', '')) * 0.3025)}평"
+    except Exception:
+        pass
+
+    pr = str(st.session_state.get("comm_ad_price_text", "") or "").strip()
+    prem = str(st.session_state.get("comm_ad_premium_fee", "") or "").strip()
+    rec = str(st.session_state.get("comm_ad_recommended_use", "") or "").strip()
+    struct = str(st.session_state.get("comm_ad_structure", "") or "").strip()
+
+    if not is_sale:
+        if dong_short:
+            st.session_state["comm_lease_main_title"] = f"{dong_short} 상가 임차"
+            st.session_state["comm_lease_top_badge"] = f"{dong_short} 추천 매물 · {prem}" if prem else f"{dong_short} 추천 매물"
+        if py_val and pr:
+            st.session_state["comm_lease_spec1"] = f"{py_val} | {pr}"
+        elif pr:
+            st.session_state["comm_lease_spec1"] = pr
+        elif py_val:
+            st.session_state["comm_lease_spec1"] = py_val
+        if rec:
+            st.session_state["comm_lease_spec2"] = f"추천 : {rec}"
+    else:
+        if dong_short:
+            st.session_state["comm_sale_top_left"] = f"{dong_short} 상가 매매"
+            st.session_state["comm_sale_main_sub"] = f"안정적인 {dong_short} 상가 매매"
+        if pr:
+            parts = [f"매매가 {pr}"]
+            if struct:
+                parts.append(struct)
+            if py_val:
+                parts.append(py_val)
+            st.session_state["comm_sale_price_spec"] = " | ".join(parts)
+
+    ap = str(st.session_state.get("comm_ad_assistant_phone", "") or "").strip()
+    if ap:
+        st.session_state["comm_assistant_phone"] = ap
+
+
+def _sync_house_ad_to_thumb_poster():
+    """주택 중개대상물표시 수정 시 주택 썸네일·창문부착용A4 공통 항목을 실시간 자동 반영"""
+    tr = str(st.session_state.get("house_ad_trade_type", "") or "").strip()
+    if tr:
+        st.session_state["house_trade_type"] = tr
+        st.session_state["poster_house_trade_type"] = tr
+    pr = str(st.session_state.get("house_ad_price_text", "") or "").strip()
+    if pr:
+        tp = format_thumb_price(pr)
+        st.session_state["house_price_text"] = tp
+        st.session_state["poster_house_price"] = tp
+    fl = str(st.session_state.get("house_ad_floor_info", "") or "").strip()
+    if fl:
+        st.session_state["house_spec1"] = fl
+    land = str(st.session_state.get("house_ad_area_land", "") or "").strip()
+    gross = str(st.session_state.get("house_ad_area_gross", "") or "").strip()
+    if land or gross:
+        st.session_state["house_spec2"] = f"대지 {land}㎡ / 연면적 {gross}㎡" if (land and gross) else f"면적 {land or gross}㎡"
+    rb = str(st.session_state.get("house_ad_room_bath", "") or "").strip()
+    if rb:
+        st.session_state["house_spec3"] = rb
+    mv = str(st.session_state.get("house_ad_move_in_date", "") or "").strip()
+    if mv:
+        st.session_state["house_spec4"] = mv
+    dr = str(st.session_state.get("house_ad_direction", "") or "").strip()
+    if dr:
+        st.session_state["house_spec5"] = normalize_direction_kr(dr)
+    ft = str(st.session_state.get("house_ad_feature", "") or "").strip()
+    if ft:
+        st.session_state["house_feature_text"] = ft
+        st.session_state["poster_house_feature"] = ft
+    ap = str(st.session_state.get("house_ad_as_phone", "") or "").strip()
+    if ap:
+        st.session_state["house_assistant_phone"] = ap
+
+
+def _sync_factory_ad_to_thumb_poster():
+    """공장 중개대상물표시 수정 시 공장 썸네일·창문부착용A4 공통 항목을 실시간 자동 반영"""
+    tr = str(st.session_state.get("factory_ad_trade_type", "") or "").strip()
+    if tr:
+        st.session_state["factory_trade_type"] = tr
+        st.session_state["poster_factory_trade_type"] = tr
+    pr = str(st.session_state.get("factory_ad_price_text", "") or "").strip()
+    if pr:
+        tp = format_thumb_price(pr)
+        st.session_state["factory_price_text"] = tp
+        st.session_state["poster_factory_price"] = tp
+    ht = str(st.session_state.get("factory_ad_height", "") or "").strip()
+    if ht:
+        st.session_state["factory_spec1"] = ht
+    land = str(st.session_state.get("factory_ad_area_land", "") or "").strip()
+    gross = str(st.session_state.get("factory_ad_area_gross", "") or "").strip()
+    if land or gross:
+        st.session_state["factory_spec2"] = f"대지 {land}㎡ / 연면적 {gross}㎡" if (land and gross) else f"면적 {land or gross}㎡"
+    hoist = str(st.session_state.get("factory_ad_hoist", "") or "").strip()
+    if hoist:
+        st.session_state["factory_spec3"] = hoist
+    pwr = str(st.session_state.get("factory_ad_power", "") or "").strip()
+    if pwr:
+        st.session_state["factory_spec4"] = pwr
+    mv = str(st.session_state.get("factory_ad_move_in_date", "") or "").strip()
+    if mv:
+        st.session_state["factory_spec5"] = mv
+    ap = str(st.session_state.get("factory_ad_as_phone", "") or "").strip()
+    if ap:
+        st.session_state["factory_assistant_phone"] = ap
 
 
 def apply_crawled_or_doc_data(data: dict, clean_previous: bool = True):
@@ -2508,12 +2724,13 @@ def _parse_uploaded_official_docs(uploaded_files):
 
 
 def _on_comm_price_change():
-    """상가 거래 가격 입력 시 기본단위 '만원' 자동 정규화"""
+    """상가 거래 가격 입력 시 기본단위 '만원' 자동 정규화 + 썸네일/포스터 동기화"""
     raw = str(st.session_state.get("comm_ad_price_text", "") or "").strip()
     if raw:
         st.session_state["comm_ad_price_text"] = format_price_manwon(
             raw, st.session_state.get("comm_ad_trade_type", "")
         )
+    _sync_comm_ad_to_thumb_poster()
 
 
 def apply_commercial_crawled_or_doc_data(data: dict, clean_previous: bool = True):
@@ -5248,6 +5465,7 @@ def render_tab_apt_ad():
         </div>
         """, unsafe_allow_html=True)
         st.markdown("### 📋 16대 점검항목 입력 및 수정")
+        render_ad_item_no_field("apt")
 
         # 1. 소재지
         st.markdown("""
@@ -5259,6 +5477,7 @@ def render_tab_apt_ad():
         st.text_input(
             "소재지 주소",
             key="ad_location",
+            on_change=_sync_apt_ad_to_thumb_poster,
             help="동·리 및 지번 표기 필수 (아파트 동·호수는 생략 가능)"
         )
 
@@ -5271,9 +5490,9 @@ def render_tab_apt_ad():
         """, unsafe_allow_html=True)
         c_ar1, c_ar2 = st.columns(2)
         with c_ar1:
-            st.text_input("공급면적 (㎡)", key="ad_area_supply")
+            st.text_input("공급면적 (㎡)", key="ad_area_supply", on_change=_sync_apt_ad_to_thumb_poster)
         with c_ar2:
-            st.text_input("전용면적 (㎡)", key="ad_area_exclusive")
+            st.text_input("전용면적 (㎡)", key="ad_area_exclusive", on_change=_sync_apt_ad_to_thumb_poster)
         
         # 실시간 면적 및 전용률 계산 프리뷰 (법정계량단위 ㎡ 단독 표기, 평형 제외)
         area_sum_m2, _ = format_area_text(st.session_state.ad_area_supply, st.session_state.ad_area_exclusive)
@@ -5293,6 +5512,7 @@ def render_tab_apt_ad():
         st.text_input(
             "해당층 / 총층",
             key="ad_floor_info",
+            on_change=_sync_apt_ad_to_thumb_poster,
             help="예: 25 / 36층 (아파트의 경우 의뢰인 요청 시 저/중/고층 대체 가능)"
         )
 
@@ -5306,6 +5526,7 @@ def render_tab_apt_ad():
         st.text_input(
             "방수 / 욕실수",
             key="ad_room_bath",
+            on_change=_sync_apt_ad_to_thumb_poster,
             help="예: 3 / 2개"
         )
 
@@ -5347,9 +5568,9 @@ def render_tab_apt_ad():
             trade_opts_ad = ["매매", "전세", "월세", "단기임대"]
             if st.session_state.ad_trade_type not in trade_opts_ad:
                 st.session_state.ad_trade_type = trade_opts_ad[0]
-            st.selectbox("거래 형태", trade_opts_ad, key="ad_trade_type")
+            st.selectbox("거래 형태", trade_opts_ad, key="ad_trade_type", on_change=_sync_apt_ad_to_thumb_poster)
         with c_pr2:
-            st.text_input("거래 가격", key="ad_price_text")
+            st.text_input("거래 가격", key="ad_price_text", on_change=_sync_apt_ad_to_thumb_poster)
         
         st.text_input(
             "기보증금 / 월세 승계액",
@@ -5364,7 +5585,7 @@ def render_tab_apt_ad():
             <span class="spec-badge badge-green">주실(거실) 기준</span>
         </div>
         """, unsafe_allow_html=True)
-        st.text_input("방향", key="ad_direction", help="예: 남동향 (거실 기준)")
+        st.text_input("방향", key="ad_direction", on_change=_sync_apt_ad_to_thumb_poster, help="예: 남동향 (거실 기준)")
 
         # 9. 현관구조 & 10. 난방
         c_et1, c_et2 = st.columns(2)
@@ -5385,7 +5606,7 @@ def render_tab_apt_ad():
         c_mv1, c_mv2 = st.columns(2)
         with c_mv1:
             st.markdown("<b>11. 입주가능일</b>", unsafe_allow_html=True)
-            st.text_input("입주가능일", key="ad_move_in_date")
+            st.text_input("입주가능일", key="ad_move_in_date", on_change=_sync_apt_ad_to_thumb_poster)
         with c_mv2:
             st.markdown("<b>12. 총주차대수</b>", unsafe_allow_html=True)
             st.text_input("총주차대수", key="ad_parking")
@@ -5446,7 +5667,7 @@ def render_tab_apt_ad():
             with c_as1:
                 st.text_input("소공/담당자 성명", key="ad_assistant_name", placeholder="예: 하승원 소속공인중개사")
             with c_as2:
-                st.text_input("담당자 직통 연락처", key="ad_assistant_phone", placeholder="예: 010-5552-5265")
+                st.text_input("담당자 직통 연락처", key="ad_assistant_phone", on_change=_sync_apt_ad_to_thumb_poster, placeholder="예: 010-5552-5265")
         else:
             st.info("ℹ️ 중개사무소 정보가 제외되었습니다. 순수 매물 스펙(01~15번 항목)만 출력됩니다. (소공 및 협력 중개사 활용 가능)")
 
@@ -5617,28 +5838,29 @@ def render_tab_house_ad():
     col_in, col_out = st.columns([1.1, 1.2])
     with col_in:
         st.markdown("### 📋 주택 16대 점검항목 입력 및 수정")
-        st.text_input("1. 소재지 (지번 포함)", key="house_ad_location")
+        render_ad_item_no_field("house")
+        st.text_input("1. 소재지 (지번 포함)", key="house_ad_location", on_change=_sync_house_ad_to_thumb_poster)
         c_a1, c_a2 = st.columns(2)
         with c_a1:
-            st.text_input("2-1. 대지면적 (㎡)", key="house_ad_area_land")
+            st.text_input("2-1. 대지면적 (㎡)", key="house_ad_area_land", on_change=_sync_house_ad_to_thumb_poster)
         with c_a2:
-            st.text_input("2-2. 연면적 (㎡)", key="house_ad_area_gross")
-        st.text_input("3. 해당층 / 총층", key="house_ad_floor_info")
-        st.text_input("4. 방수 / 욕실수", key="house_ad_room_bath")
+            st.text_input("2-2. 연면적 (㎡)", key="house_ad_area_gross", on_change=_sync_house_ad_to_thumb_poster)
+        st.text_input("3. 해당층 / 총층", key="house_ad_floor_info", on_change=_sync_house_ad_to_thumb_poster)
+        st.text_input("4. 방수 / 욕실수", key="house_ad_room_bath", on_change=_sync_house_ad_to_thumb_poster)
         st.text_input("5. 관리비 (세부내역)", key="house_ad_maintenance_fee")
         c_t1, c_t2 = st.columns(2)
         with c_t1:
-            st.selectbox("6. 거래 형태", ["매매", "전세", "월세", "급매"], key="house_ad_trade_type")
+            st.selectbox("6. 거래 형태", ["매매", "전세", "월세", "급매"], key="house_ad_trade_type", on_change=_sync_house_ad_to_thumb_poster)
         with c_t2:
-            st.text_input("7. 거래 금액", key="house_ad_price_text")
-        st.text_input("8. 주실(거실) 방향", key="house_ad_direction")
+            st.text_input("7. 거래 금액", key="house_ad_price_text", on_change=_sync_house_ad_to_thumb_poster)
+        st.text_input("8. 주실(거실) 방향", key="house_ad_direction", on_change=_sync_house_ad_to_thumb_poster)
         st.text_input("9. 주차 대수", key="house_ad_parking")
         st.text_input("10. 난방 방식 / 연료", key="house_ad_heating")
-        st.text_input("11. 입주 가능일", key="house_ad_move_in_date")
+        st.text_input("11. 입주 가능일", key="house_ad_move_in_date", on_change=_sync_house_ad_to_thumb_poster)
         st.text_input("12. 건축물 용도", key="house_ad_building_use")
         st.text_input("13. 주구조", key="house_ad_structure")
         st.text_input("14. 사용승인일", key="house_ad_approval_date")
-        st.text_input("15. 주요 특징", key="house_ad_feature")
+        st.text_input("15. 주요 특징", key="house_ad_feature", on_change=_sync_house_ad_to_thumb_poster)
 
         st.markdown("#### 🏢 중개사무소 정보")
         st.checkbox("중개사무소 정보 포함", value=True, key="house_ad_include_office")
@@ -5646,7 +5868,7 @@ def render_tab_house_ad():
         with c_as1:
             st.text_input("소속공인중개사(직원) 성명", key="house_ad_as_name", placeholder="미입력 시 생략")
         with c_as2:
-            st.text_input("소속공인중개사 연락처", key="house_ad_as_phone", placeholder="미입력 시 생략")
+            st.text_input("소속공인중개사 연락처", key="house_ad_as_phone", on_change=_sync_house_ad_to_thumb_poster, placeholder="미입력 시 생략")
 
     with col_out:
         st.markdown("### 📊 실시간 주택 점검표 미리보기 & 복사")
@@ -6090,6 +6312,7 @@ def render_tab_comm_ad():
 
     with col_cad_in:
         st.markdown("### 📋 상가 필수 점검항목 입력 및 수정")
+        render_ad_item_no_field("comm")
 
         # 01. 소재지
         st.markdown("""
@@ -6098,7 +6321,7 @@ def render_tab_comm_ad():
             <span class="spec-badge badge-red">법정 필수 (동까지만 표기)</span>
         </div>
         """, unsafe_allow_html=True)
-        st.text_input("소재지 주소 (동까지만 자동 입력)", key="comm_ad_location")
+        st.text_input("소재지 주소 (동까지만 자동 입력)", key="comm_ad_location", on_change=_sync_comm_ad_to_thumb_poster)
 
         # 02. 면적 (전용/계약)
         st.markdown("""
@@ -6109,9 +6332,9 @@ def render_tab_comm_ad():
         """, unsafe_allow_html=True)
         car1, car2 = st.columns(2)
         with car1:
-            st.text_input("전용면적 (㎡)", key="comm_ad_area_exclusive")
+            st.text_input("전용면적 (㎡)", key="comm_ad_area_exclusive", on_change=_sync_comm_ad_to_thumb_poster)
         with car2:
-            st.text_input("계약/연면적 (㎡)", key="comm_ad_area_contract")
+            st.text_input("계약/연면적 (㎡)", key="comm_ad_area_contract", on_change=_sync_comm_ad_to_thumb_poster)
 
         area_calc_m2 = format_commercial_area_text(st.session_state.comm_ad_area_exclusive, st.session_state.comm_ad_area_contract)
         st.markdown(f"""
@@ -6127,7 +6350,7 @@ def render_tab_comm_ad():
             <span class="spec-badge badge-red">법정 필수</span>
         </div>
         """, unsafe_allow_html=True)
-        st.text_input("해당층 / 총층수", key="comm_ad_floor_info", placeholder="예: 1층 / 지상 5층 (지하 1층)")
+        st.text_input("해당층 / 총층수", key="comm_ad_floor_info", on_change=_sync_comm_ad_to_thumb_poster, placeholder="예: 1층 / 지상 5층 (지하 1층)")
 
         # 04. 화장실 구분 (상가 특화: 국토부 고시상 비주거용 방수 제외)
         st.markdown("""
@@ -6171,7 +6394,7 @@ def render_tab_comm_ad():
             c_trades = ["월세", "전세", "매매"] if not is_comm_ad_sale else ["매매", "월세"]
             if st.session_state.comm_ad_trade_type not in c_trades:
                 c_trades.append(st.session_state.comm_ad_trade_type)
-            st.selectbox("거래 형태", c_trades, key="comm_ad_trade_type")
+            st.selectbox("거래 형태", c_trades, key="comm_ad_trade_type", on_change=_sync_comm_ad_to_thumb_poster)
         with cpr2:
             st.text_input(
                 "거래 가격 (기본단위: 만원)",
@@ -6188,7 +6411,7 @@ def render_tab_comm_ad():
                 <span class="spec-badge badge-gold">상가 실무 핵심</span>
             </div>
             """, unsafe_allow_html=True)
-            st.text_input("권리금 정보", key="comm_ad_premium_fee", placeholder="예: 무권리 (권리금 없음) 또는 시설권리금 협의")
+            st.text_input("권리금 정보", key="comm_ad_premium_fee", on_change=_sync_comm_ad_to_thumb_poster, placeholder="예: 무권리 (권리금 없음) 또는 시설권리금 협의")
         else:
             st.markdown("""
             <div style="display:flex; justify-content:space-between; align-items:center; margin-top: 10px;">
@@ -6212,7 +6435,7 @@ def render_tab_comm_ad():
             <span class="spec-badge badge-red">법정 필수 (출입구 기준)</span>
         </div>
         """, unsafe_allow_html=True)
-        st.text_input("방향", key="comm_ad_direction", placeholder="예: 남서향 (주된 출입구 기준)")
+        st.text_input("방향", key="comm_ad_direction", on_change=_sync_comm_ad_to_thumb_poster, placeholder="예: 남서향 (주된 출입구 기준)")
 
         # 10. 입점(입주)가능일 & 11. 총주차대수
         cmv1, cmv2 = st.columns(2)
@@ -6244,7 +6467,7 @@ def render_tab_comm_ad():
         with cus1:
             st.text_input("현재 상태/업종", key="comm_ad_current_use", placeholder="예: 공실 또는 카페 성업중")
         with cus2:
-            st.text_input("추천 업종", key="comm_ad_recommended_use", placeholder="예: 카페, 음식점, 베이커리 등")
+            st.text_input("추천 업종", key="comm_ad_recommended_use", on_change=_sync_comm_ad_to_thumb_poster, placeholder="예: 카페, 음식점, 베이커리 등")
 
         # 13. 건축물 용도 (법정 주용도)
         st.markdown("""
@@ -6275,7 +6498,7 @@ def render_tab_comm_ad():
             <span class="spec-badge badge-green">확인설명서 (대장 표제부)</span>
         </div>
         """, unsafe_allow_html=True)
-        st.text_input("주구조", key="comm_ad_structure", placeholder="예: 철근콘크리트구조, 일반철골구조 등")
+        st.text_input("주구조", key="comm_ad_structure", on_change=_sync_comm_ad_to_thumb_poster, placeholder="예: 철근콘크리트구조, 일반철골구조 등")
 
         # 16. 사용승인일 (준공일) & 17. 주요 설비 및 시설
         cbu1, cbu2 = st.columns(2)
@@ -6318,7 +6541,7 @@ def render_tab_comm_ad():
             with cas1:
                 st.text_input("소속공인중개사 성명", key="comm_ad_assistant_name", help="공인중개사법상 소속공인중개사는 광고 명시가 가능하며, 중개보조원은 명시할 수 없습니다.")
             with cas2:
-                st.text_input("담당자 직통 연락처", key="comm_ad_assistant_phone")
+                st.text_input("담당자 직통 연락처", key="comm_ad_assistant_phone", on_change=_sync_comm_ad_to_thumb_poster)
 
     with col_cad_out:
         st.markdown("### 📋 네이버 광고 상가 점검표 (대조용)")
@@ -6486,32 +6709,33 @@ def render_tab_factory_ad():
     col_in, col_out = st.columns([1.1, 1.2])
     with col_in:
         st.markdown("### 📋 공장/창고 16대 점검항목 입력 및 수정")
-        st.text_input("1. 소재지 (지번 포함)", key="factory_ad_location")
+        render_ad_item_no_field("factory")
+        st.text_input("1. 소재지 (지번 포함)", key="factory_ad_location", on_change=_sync_factory_ad_to_thumb_poster)
         c_fa1, c_fa2 = st.columns(2)
         with c_fa1:
-            st.text_input("2-1. 대지면적 (㎡)", key="factory_ad_area_land")
+            st.text_input("2-1. 대지면적 (㎡)", key="factory_ad_area_land", on_change=_sync_factory_ad_to_thumb_poster)
         with c_fa2:
-            st.text_input("2-2. 연면적 (㎡)", key="factory_ad_area_gross")
+            st.text_input("2-2. 연면적 (㎡)", key="factory_ad_area_gross", on_change=_sync_factory_ad_to_thumb_poster)
         st.text_input("3. 용도지역 / 지목", key="factory_ad_zoning")
         st.text_input("4. 건축물 용도", key="factory_ad_building_use")
         c_fh1, c_fh2 = st.columns(2)
         with c_fh1:
-            st.text_input("5. 층고 / 처마고", key="factory_ad_height")
+            st.text_input("5. 층고 / 처마고", key="factory_ad_height", on_change=_sync_factory_ad_to_thumb_poster)
         with c_fh2:
-            st.text_input("6. 호이스트 설비", key="factory_ad_hoist")
+            st.text_input("6. 호이스트 설비", key="factory_ad_hoist", on_change=_sync_factory_ad_to_thumb_poster)
         c_fp1, c_fp2 = st.columns(2)
         with c_fp1:
-            st.text_input("7. 동력 (전기 kW)", key="factory_ad_power")
+            st.text_input("7. 동력 (전기 kW)", key="factory_ad_power", on_change=_sync_factory_ad_to_thumb_poster)
         with c_fp2:
             st.text_input("8. 진입도로 폭 (m)", key="factory_ad_road")
         c_ft1, c_ft2 = st.columns(2)
         with c_ft1:
-            st.selectbox("9. 거래 형태", ["매매", "월세", "임대", "급매"], key="factory_ad_trade_type")
+            st.selectbox("9. 거래 형태", ["매매", "월세", "임대", "급매"], key="factory_ad_trade_type", on_change=_sync_factory_ad_to_thumb_poster)
         with c_ft2:
-            st.text_input("10. 거래 금액", key="factory_ad_price_text")
+            st.text_input("10. 거래 금액", key="factory_ad_price_text", on_change=_sync_factory_ad_to_thumb_poster)
         st.text_input("11. 관리비", key="factory_ad_maintenance_fee")
         st.text_input("12. 주차 대수 및 마당", key="factory_ad_parking")
-        st.text_input("13. 입주 가능일", key="factory_ad_move_in_date")
+        st.text_input("13. 입주 가능일", key="factory_ad_move_in_date", on_change=_sync_factory_ad_to_thumb_poster)
         st.text_input("14. 사용승인일", key="factory_ad_approval_date")
         st.text_input("15. 주출입구 방향", key="factory_ad_direction")
 
@@ -6521,7 +6745,7 @@ def render_tab_factory_ad():
         with c_fas1:
             st.text_input("소속공인중개사(직원) 성명", key="factory_ad_as_name", placeholder="미입력 시 생략")
         with c_fas2:
-            st.text_input("소속공인중개사 연락처", key="factory_ad_as_phone", placeholder="미입력 시 생략")
+            st.text_input("소속공인중개사 연락처", key="factory_ad_as_phone", on_change=_sync_factory_ad_to_thumb_poster, placeholder="미입력 시 생략")
 
     with col_out:
         st.markdown("### 📊 실시간 공장 점검표 미리보기 & 복사")
@@ -7143,10 +7367,24 @@ ad_sub_def = st.session_state.pop("_override_ad_sub", None)
 thumb_sub_def = st.session_state.pop("_override_thumb_sub", None)
 poster_sub_def = st.session_state.pop("_override_poster_sub", None)
 
-tab_main_thumb, tab_main_poster, tab_main_ad, tab_main_img_conv, tab_main_storage, tab_main_sold = safe_tabs(
-    ["🖼️ 썸네일", "🖨️ 창문부착용A4", "📋 중개대상물표시", "🖼️ 이미지➔HTML 변환", "📁 매물보관함", "🏷️ 판매완료"],
+tab_main_ad, tab_main_thumb, tab_main_poster, tab_main_img_conv, tab_main_storage, tab_main_sold = safe_tabs(
+    ["📋 중개대상물표시", "🖼️ 썸네일", "🖨️ 창문부착용A4", "🖼️ 이미지➔HTML 변환", "📁 매물보관함", "🏷️ 판매완료"],
     default=main_def
 )
+
+with tab_main_ad:
+    ad_sub_apt, ad_sub_house, ad_sub_comm, ad_sub_factory = safe_tabs(
+        ["🏢 아파트", "🏡 주택", "🏬 상가", "🏭 공장"],
+        default=ad_sub_def
+    )
+    with ad_sub_apt:
+        render_tab_apt_ad()
+    with ad_sub_house:
+        render_tab_house_ad()
+    with ad_sub_comm:
+        render_tab_comm_ad()
+    with ad_sub_factory:
+        render_tab_factory_ad()
 
 with tab_main_thumb:
     thumb_sub_apt, thumb_sub_house, thumb_sub_comm, thumb_sub_factory = safe_tabs(
@@ -7175,20 +7413,6 @@ with tab_main_poster:
         render_tab_comm_poster()
     with poster_sub_factory:
         render_tab_factory_poster()
-
-with tab_main_ad:
-    ad_sub_apt, ad_sub_house, ad_sub_comm, ad_sub_factory = safe_tabs(
-        ["🏢 아파트", "🏡 주택", "🏬 상가", "🏭 공장"],
-        default=ad_sub_def
-    )
-    with ad_sub_apt:
-        render_tab_apt_ad()
-    with ad_sub_house:
-        render_tab_house_ad()
-    with ad_sub_comm:
-        render_tab_comm_ad()
-    with ad_sub_factory:
-        render_tab_factory_ad()
 
 with tab_main_img_conv:
     render_tab_image_to_html()
