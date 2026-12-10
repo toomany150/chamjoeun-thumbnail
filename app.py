@@ -96,7 +96,7 @@ if not st.session_state.authenticated:
 # 활성 탭 1개만 렌더링할 때 비활성 탭의 위젯 키가 Streamlit 자동 정리에 의해 삭제되지 않도록
 # 매 실행 최상단에서 입력·크롤링·디자인 상태 키를 명시적으로 재할당하여 탭 이동 시 데이터 유실을 100% 차단합니다.
 _PERSIST_PREFIXES = (
-    "ad_", "comm_ad_", "comm_lease_", "comm_sale_", "comm_item_no", "comm_thumb_",
+    "active_", "ad_", "comm_ad_", "comm_lease_", "comm_sale_", "comm_item_no", "comm_thumb_",
     "comm_office_", "comm_assistant_", "comm_deal_", "comm_input_naver_",
     "house_ad_", "house_item_no", "house_main_", "house_sub_", "house_feature_",
     "house_trade_", "house_price_", "house_spec", "house_show_", "house_footer_",
@@ -7510,9 +7510,11 @@ _SUB_TO_PROP_LABEL = {"🏢 아파트": "아파트", "🏡 주택": "주택", "�
 
 def _sync_selected_prop_from_ad(sub_val: str = None):
     """중개대상물표시에서 선택한 매물 종류(아파트/주택/상가/공장)를 썸네일·창문부착용A4·이미지변환·보관함에 즉시 연동합니다."""
-    chosen = sub_val or st.session_state.get("active_ad_sub", SUB_TAB_OPTIONS[0])
+    chosen = sub_val or st.session_state.get("active_ad_sub") or st.session_state.get("_chosen_prop_sub") or SUB_TAB_OPTIONS[0]
     if chosen not in SUB_TAB_OPTIONS:
         return
+    st.session_state["_chosen_prop_sub"] = chosen
+    st.session_state["active_ad_sub"] = chosen
     st.session_state["active_thumb_sub"] = chosen
     st.session_state["active_poster_sub"] = chosen
     st.session_state["img_conv_main_prop_type"] = _SUB_TO_PROP_CODE.get(chosen, "apt")
@@ -7529,10 +7531,17 @@ elif "active_main_tab" not in st.session_state or st.session_state["active_main_
 
 _ov_ad_v = st.session_state.pop("_override_ad_sub", None)
 if _ov_ad_v and _ov_ad_v in SUB_TAB_OPTIONS:
-    st.session_state["active_ad_sub"] = _ov_ad_v
     _sync_selected_prop_from_ad(_ov_ad_v)
-elif "active_ad_sub" not in st.session_state or st.session_state["active_ad_sub"] not in SUB_TAB_OPTIONS:
-    st.session_state["active_ad_sub"] = SUB_TAB_OPTIONS[0]
+else:
+    _saved_sub = st.session_state.get("_chosen_prop_sub")
+    _cur_ad_sub = st.session_state.get("active_ad_sub")
+    if _cur_ad_sub in SUB_TAB_OPTIONS:
+        st.session_state["_chosen_prop_sub"] = _cur_ad_sub
+    elif _saved_sub in SUB_TAB_OPTIONS:
+        st.session_state["active_ad_sub"] = _saved_sub
+    else:
+        st.session_state["active_ad_sub"] = SUB_TAB_OPTIONS[0]
+        st.session_state["_chosen_prop_sub"] = SUB_TAB_OPTIONS[0]
 
 for _ov_k, _st_k in [
     ("_override_thumb_sub", "active_thumb_sub"),
@@ -7542,7 +7551,7 @@ for _ov_k, _st_k in [
     if _ov_v and _ov_v in SUB_TAB_OPTIONS:
         st.session_state[_st_k] = _ov_v
     elif _st_k not in st.session_state or st.session_state[_st_k] not in SUB_TAB_OPTIONS:
-        st.session_state[_st_k] = st.session_state.get("active_ad_sub", SUB_TAB_OPTIONS[0])
+        st.session_state[_st_k] = st.session_state.get("_chosen_prop_sub", st.session_state.get("active_ad_sub", SUB_TAB_OPTIONS[0]))
 
 selected_main_tab = st.radio(
     "메인 메뉴 선택",
@@ -7551,6 +7560,13 @@ selected_main_tab = st.radio(
     key="active_main_tab",
     label_visibility="collapsed",
 )
+
+# 중개대상물표시에서 다른 메인 메뉴(썸네일/창문부착용A4/이미지변환/보관함)로 이동하는 순간
+# 중개대상물표시에서 선택했던 매물 종류(_chosen_prop_sub)를 무조건 동기화 (기존 세션 잔여 '아파트' 덮어쓰기)
+_prev_main_tab = st.session_state.get("_prev_active_main_tab")
+if _prev_main_tab == "📋 중개대상물표시" and selected_main_tab != "📋 중개대상물표시":
+    _sync_selected_prop_from_ad(st.session_state.get("_chosen_prop_sub"))
+st.session_state["_prev_active_main_tab"] = selected_main_tab
 
 if selected_main_tab == "📋 중개대상물표시":
     selected_ad_sub = st.radio(
