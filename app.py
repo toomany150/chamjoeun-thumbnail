@@ -111,9 +111,9 @@ for _mod in (thumbnail_generator, property_ad_spec, commercial_ad_spec, document
             _needs_reload = (_prev_mt is not None and _prev_mt != _mt)
             if _prev_mt is None:
                 if (_mod is document_parser and not hasattr(_mod, "format_location_dong_only")) or \
-                   (_mod is naver_crawler and not hasattr(_mod, "_extract_zoning_and_structure_from_desc")) or \
+                   (_mod is naver_crawler and not hasattr(_mod, "extract_facility_info_from_crawl")) or \
                    (_mod is property_ad_spec and _mod.DEFAULT_SPEC.get("include_office_info") is not False) or \
-                   (_mod is commercial_ad_spec and (_mod.DEFAULT_COMMERCIAL_SPEC_LEASE.get("current_use") != "" or _mod.DEFAULT_COMMERCIAL_SPEC_LEASE.get("include_office_info") is not False)):
+                   (_mod is commercial_ad_spec and (_mod.DEFAULT_COMMERCIAL_SPEC_LEASE.get("current_use") != "" or _mod.DEFAULT_COMMERCIAL_SPEC_LEASE.get("include_office_info") is not False or _mod.DEFAULT_COMMERCIAL_SPEC_LEASE.get("facility_info") != "")):
                     _needs_reload = True
             if _needs_reload:
                 importlib.reload(_mod)
@@ -2754,7 +2754,7 @@ def apply_commercial_crawled_or_doc_data(data: dict, clean_previous: bool = True
             "comm_ad_current_use", "comm_ad_recommended_use", "comm_ad_building_use",
             "comm_ad_zone_region", "comm_ad_zone_district", "comm_ad_structure",
             "comm_ad_approval_date", "comm_ad_parking", "comm_ad_maintenance_fee",
-            "comm_ad_maintenance_detail"
+            "comm_ad_maintenance_detail", "comm_ad_facility_info"
         ]:
             safe_set_session_state(reset_k, "")
 
@@ -2848,14 +2848,17 @@ def apply_commercial_crawled_or_doc_data(data: dict, clean_previous: bool = True
     safe_set_session_state("comm_ad_current_use", "")
     safe_set_session_state("comm_ad_recommended_use", "")
 
+    fac_parts = []
+    if data.get("facility_info"):
+        fac_parts.append(str(data["facility_info"]).strip())
     if data.get("elevator"):
         elev_str = str(data["elevator"]).strip()
         if elev_str and elev_str not in ["없음", "0대", "-"]:
-            cur_fac = st.session_state.get("comm_ad_facility_info", "")
-            if "승강기" not in cur_fac and "엘리베이터" not in cur_fac:
-                safe_set_session_state("comm_ad_facility_info", f"{cur_fac}, {elev_str}".strip(", "))
-    elif data.get("facility_info"):
-        safe_set_session_state("comm_ad_facility_info", str(data["facility_info"]))
+            joined_so_far = ", ".join(fac_parts)
+            if "승강기" not in joined_so_far and "엘리베이터" not in joined_so_far:
+                fac_parts.append(elev_str)
+    if fac_parts:
+        safe_set_session_state("comm_ad_facility_info", ", ".join(fac_parts))
 
     # 2. 상가 썸네일(임차 / 매매) 탭 실시간 연동
     is_sale_mode = "매매" in st.session_state.get("comm_ad_trade_type", "")

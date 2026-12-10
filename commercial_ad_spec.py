@@ -62,7 +62,7 @@ DEFAULT_COMMERCIAL_SPEC_LEASE = {
     "zone_district": "방화지구, 지구단위계획구역",
     "structure": "철근콘크리트구조",
     "approval_date": "2018년 06월 15일",
-    "facility_info": "전기 15kW 승압완료, 도시가스, 상하수도 인입, 천장형 시스템냉난방기",
+    "facility_info": "",
     
     # 중개사무소 정보
     "office_name": "참좋은공인중개사사무소",
@@ -101,7 +101,7 @@ DEFAULT_COMMERCIAL_SPEC_SALE = {
     "zone_district": "방화지구, 지구단위계획구역",
     "structure": "철골철근콘크리트구조 (SRC)",
     "approval_date": "2019년 11월 20일",
-    "facility_info": "승강기(엘리베이터) 1대, 각 호실 개별 시스템에어컨, 동력전기 완비",
+    "facility_info": "",
     
     # 중개사무소 정보
     "office_name": "참좋은공인중개사사무소",

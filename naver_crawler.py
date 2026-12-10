@@ -634,6 +634,10 @@ def parse_naver_clipboard_text(text: str) -> Dict[str, Any]:
     if rest_m:
         res["restroom"] = rest_m.group(1).strip()
 
+    fac_clip = extract_facility_info_from_crawl(text_content=text)
+    if fac_clip:
+        res["facility_info"] = fac_clip
+
     # 단지명 및 동/호수 탐색 (첫 5줄 내)
     for line in lines[:5]:
         line_s = line.strip()
@@ -824,6 +828,105 @@ ENTRANCE_MAP = {'10': '계단식', '20': '복도식', '30': '복합식'}
 # 구 아이비 프록시(proxy_version < 2)의 오매핑({'10':'복도식','20':'복합식','30':'계단식'}) 자동 역보정 테이블
 _LEGACY_PROXY_ENTRANCE_FIX = {'복도식': '계단식', '복합식': '복도식', '계단식': '복합식'}
 HEAT_MAP = {'HT001': '개별난방', 'HT002': '지역난방', 'HT003': '중앙난방'}
+
+
+def extract_facility_info_from_crawl(
+    facility_obj: Optional[Dict[str, Any]] = None,
+    data_map: Optional[Dict[str, str]] = None,
+    text_content: str = "",
+) -> str:
+    """
+    네이버 매물 크롤링 데이터(시설 객체 · 항목표 · 매물특징 · 매물설명)에서
+    실제 기재된 주요 설비 및 시설(전기 kW, 시스템에어컨/냉난방기, 도시가스, 상하수도, 덕트, 승강기, 주방/시설승계 등)만 정밀 추출합니다.
+    크롤링 정보에 없는 가짜 예시 문구는 절대 넣지 않습니다.
+    """
+    items = []
+    seen = set()
+
+    def _add(label: str):
+        lbl = label.strip()
+        if not lbl:
+            return
+        key = re.sub(r"\s+", "", lbl)
+        if key not in seen:
+            seen.add(key)
+            items.append(lbl)
+
+    # 1. Naver facilityInfo JSON 배열 (aircon, life, security, etc)
+    _FAC_CODE_MAP = {
+        "AC001": "벽걸이 에어컨", "AC002": "스탠드 에어컨", "AC003": "천장형 시스템에어컨",
+        "LF001": "침대", "LF002": "책상", "LF003": "옷장", "LF004": "붙박이장", "LF005": "식탁",
+        "SC001": "경비원", "SC002": "비디오폰", "SC003": "인터폰", "SC004": "카드키", "SC005": "CCTV",
+        "SC006": "사설경비", "SC007": "현관보안", "SC008": "방범창",
+        "ET001": "화재경보기", "ET002": "베란다", "ET003": "테라스", "ET004": "마당", "ET005": "무인택배함",
+    }
+    if isinstance(facility_obj, dict):
+        for arr_k in ("aircon", "etc", "security", "life"):
+            vals = facility_obj.get(arr_k)
+            if isinstance(vals, list):
+                for v in vals:
+                    sv = str(v or "").strip()
+                    if not sv:
+                        continue
+                    mapped = _FAC_CODE_MAP.get(sv, sv if re.search(r"[가-힣]", sv) else "")
+                    if mapped:
+                        _add(mapped)
+
+    # 2. SSR data_map 항목표 (난방, 냉난방, 승강기, 엘리베이터, 시설, 옵션)
+    dmap = data_map or {}
+    for k in ("난방", "난방(방식/연료)", "냉난방", "승강기", "엘리베이터", "시설", "시설정보", "옵션"):
+        v = str(dmap.get(k) or "").strip()
+        if v and v not in ["-", "-/-", "- / -", "없음", "미상", "해당없음"]:
+            if k.startswith("난방") and "난방" not in v:
+                _add(f"난방({v})")
+            elif k in ("승강기", "엘리베이터") and "승강기" not in v and "엘리베이터" not in v:
+                _add(f"승강기 {v}")
+            else:
+                _add(v)
+
+    # 3. 매물 특징(articleFeatureDescription) + 매물 설명(articleDescription) 분석
+    txt = str(text_content or "")
+    if txt:
+        # 전기 용량 / 동력 / 승압 (예: 전기 15kW, 동력 20kw, 전기승압)
+        kw_m = re.search(r"(?:전기|동력|전력)?\s*(\d+(?:\.\d+)?)\s*(?:kW|kw|KW|킬로와트)", txt)
+        if kw_m:
+            _add(f"전기 {kw_m.group(1)}kW")
+        elif re.search(r"전기\s*승압|승압\s*완료|동력\s*전기|삼상\s*전기", txt):
+            _add("전기 승압/동력")
+
+        # 냉난방 / 에어컨
+        if re.search(r"천장형\s*(?:시스템)?\s*(?:에어컨|냉난방)", txt):
+            _add("천장형 시스템에어컨")
+        elif re.search(r"시스템\s*냉난방", txt):
+            _add("시스템 냉난방기")
+        elif re.search(r"시스템\s*에어컨", txt):
+            _add("시스템에어컨")
+        elif re.search(r"냉난방기|냉난방\s*완비", txt):
+            _add("냉난방기")
+        elif re.search(r"에어컨", txt):
+            _add("에어컨")
+
+        # 가스 / 수도 / 급배수 / 덕트 / 주방 / 승강기 / 테라스 / 바닥난방 / 시설승계 / 인테리어 / CCTV
+        keyword_rules = [
+            (r"도시\s*가스", "도시가스"),
+            (r"상하수도|급배수|수도\s*(?:인입|완비|설치)", "상하수도 인입"),
+            (r"덕트|배기\s*시설|후드\s*시설", "덕트/배기시설"),
+            (r"화물\s*(?:용\s*)?(?:승강기|엘리베이터|E/V)", "화물용 승강기"),
+            (r"승강기|엘리베이터|E/V", "승강기(엘리베이터)"),
+            (r"바닥\s*난방|온돌", "바닥난방"),
+            (r"주방\s*(?:시설|완비|집기)", "주방시설 완비"),
+            (r"시설\s*(?:그대로\s*)?승계|집기\s*승계|풀\s*시설", "기존 시설 승계"),
+            (r"테라스|루프탑", "테라스"),
+            (r"CCTV|씨씨티비", "CCTV"),
+            (r"인테리어\s*(?:완비|최상|고급|깔끔)|올\s*수리|올\s*리모델링", "인테리어 완비"),
+            (r"폴딩\s*도어", "폴딩도어"),
+            (r"어닝|자동\s*문", "자동문/어닝"),
+        ]
+        for pat, label in keyword_rules:
+            if re.search(pat, txt, re.IGNORECASE):
+                _add(label)
+
+    return ", ".join(items)
 
 
 def _extract_zoning_and_structure_from_desc(desc_text: str) -> Dict[str, str]:
@@ -1168,6 +1271,14 @@ def parse_naver_next_hydration(html: str) -> Dict[str, Any]:
             res["zone_district"] = str(dv).strip()
             break
 
+    # 10-1. 주요 설비 및 시설 추출 (facilityInfo 배열 + 특징 + 매물설명 분석)
+    fac_info_str = extract_facility_info_from_crawl(
+        facility_obj=fac,
+        text_content="\n".join(filter(None, [feat_desc, art_desc])),
+    )
+    if fac_info_str:
+        res["facility_info"] = fac_info_str
+
     # 10-2. 관리비 및 관리비 세부내역 (queries 내 관리비 객체 또는 basic_info / articleDescription 탐색)
     maint_obj = (
         basic_info.get('detailInfo', {}).get('maintenanceInfo')
@@ -1358,6 +1469,16 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                                     p_data["maintenance_detail"] = e_det
                         except Exception:
                             pass
+
+                    # 프록시 응답에서도 주요 설비 및 시설 추출 (특징·설명 분석)
+                    if not p_data.get("facility_info"):
+                        p_fac_txt = "\n".join(filter(None, [
+                            str(p_data.get("feature_text") or ""),
+                            str(p_data.get("article_description") or ""),
+                        ]))
+                        p_fac_str = extract_facility_info_from_crawl(text_content=p_fac_txt)
+                        if p_fac_str:
+                            p_data["facility_info"] = p_fac_str
 
                     # 아이비 프록시 응답의 영문 방향 코드(ES/WS/EN/WN 등) 및 입주가능일 자동 보정
                     if p_data.get("move_in_date"):
@@ -1697,12 +1818,16 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                 except Exception:
                     continue
 
-            # 매물설명(articleDescription) 내 용도지역 · 용도지구 · 주구조 보강
-            desc_joined = "\n".join(article_desc_parts)
+            # 매물설명(articleDescription) 내 용도지역 · 용도지구 · 주구조 · 주요 설비 보강
+            desc_joined = "\n".join(filter(None, [str(res_data.get("feature_text") or ""), "\n".join(article_desc_parts)]))
             desc_zs = _extract_zoning_and_structure_from_desc(desc_joined)
             for dk, dv in desc_zs.items():
                 if dv and not res_data.get(dk):
                     res_data[dk] = dv
+            if not res_data.get("facility_info"):
+                ssr_fac = extract_facility_info_from_crawl(data_map=data_map, text_content=desc_joined)
+                if ssr_fac:
+                    res_data["facility_info"] = ssr_fac
 
             # 관리비 및 세부내역 추출 (raw HTML 대신 정제된 data_map과 매물설명 텍스트만 전달)
             is_comm_ssr = any(k in str(res_data.get("building_use", "")) for k in ["근린생활", "상가", "판매", "업무", "점포", "사무실"]) or bool(res_data.get("premium_fee"))
