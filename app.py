@@ -40,6 +40,10 @@ if not st.session_state.authenticated:
             border-color: #F48A26 !important;
             box-shadow: 0 0 0 3px rgba(244, 138, 38, 0.25) !important;
         }
+        /* 크롬 비밀번호 관리자('비밀번호를 업데이트하시겠습니까?') 팝업 원천 차단 + 입력문자 점(••••) 마스킹 유지 */
+        div[data-baseweb="input"] input {
+            -webkit-text-security: disc !important;
+        }
     </style>
     """, unsafe_allow_html=True)
 
@@ -53,17 +57,18 @@ if not st.session_state.authenticated:
                 <h2 style="margin: 10px 0 5px 0; color: #1E2022; font-weight: 800;">참좋은공인중개사</h2>
                 <h4 style="margin: 0; color: #F48A26; font-weight: 700;">썸네일 & 네이버광고 올인원 마스터</h4>
                 <p style="color: #6C757D; font-size: 14px; margin-top: 8px;">
-                    보안 접속을 위해 설정된 비밀번호를 입력해주세요.
+                    보안 접속을 위해 설정된 접속 코드를 입력해주세요.
                 </p>
             </div>
             """, unsafe_allow_html=True)
 
             input_pw = st.text_input(
-                "접근 비밀번호 입력",
-                type="password",
-                placeholder="비밀번호 입력 (예: 4989)",
-                key="login_pw_input",
-                help="설정된 접근 비밀번호를 입력해주세요."
+                "접속 코드 입력",
+                type="default",
+                autocomplete="off",
+                placeholder="접속 코드 입력 (예: 4989)",
+                key="login_access_code_input",
+                help="설정된 접근 코드를 입력해주세요."
             )
             submit_btn = st.button("🔓 로그인하여 시작하기", type="primary", use_container_width=True)
             quick_btn = st.button("⚡ 원클릭 빠른 입장 (4989 자동 인증)", use_container_width=True, help="클릭 한 번으로 바로 입장합니다.")
@@ -2774,18 +2779,31 @@ def apply_commercial_crawled_or_doc_data(data: dict, clean_previous: bool = True
     if not data:
         return
 
-    has_major = any(data.get(k) for k in ["price_text", "location", "area_exclusive", "building_use", "structure", "zone_region", "zone_district"])
+    has_major = any(data.get(k) for k in ["price_text", "location", "area_exclusive", "floor_info", "building_use", "structure", "zone_region", "zone_district"])
+    _COMM_SAMPLE_CLEAR_KEYS = [
+        "location", "area_exclusive", "area_contract", "floor_info",
+        "price_text", "premium_fee", "direction", "move_in_date",
+        "current_use", "recommended_use", "building_use",
+        "zone_region", "zone_district", "structure",
+        "approval_date", "parking", "maintenance_fee",
+        "maintenance_detail", "facility_info",
+    ]
     if clean_previous and has_major:
-        # 신규 상가 불러오기 시 이전 예시/잔여 데이터 누수 방지 (현재·추천업종·권리금 등 공란 초기화)
-        for reset_k in [
-            "comm_ad_location", "comm_ad_area_exclusive", "comm_ad_area_contract",
-            "comm_ad_floor_info", "comm_ad_price_text", "comm_ad_premium_fee",
-            "comm_ad_current_use", "comm_ad_recommended_use", "comm_ad_building_use",
-            "comm_ad_zone_region", "comm_ad_zone_district", "comm_ad_structure",
-            "comm_ad_approval_date", "comm_ad_parking", "comm_ad_maintenance_fee",
-            "comm_ad_maintenance_detail", "comm_ad_facility_info"
-        ]:
-            safe_set_session_state(reset_k, "")
+        # 신규 상가 불러오기 시 이전 예시/잔여 데이터 누수 방지 (층수·업종·권리금·설비 등 공란 초기화)
+        for _rk in _COMM_SAMPLE_CLEAR_KEYS:
+            safe_set_session_state(f"comm_ad_{_rk}", "")
+    else:
+        # 공적서류 단독 업로드 등 부분 반영 시에도 초기 추천 예시(예: '1층 / 지상 5층' 등)가 실제 매물에 섞여 남지 않도록 자동 정제
+        for _rk in _COMM_SAMPLE_CLEAR_KEYS:
+            _sk = f"comm_ad_{_rk}"
+            _cur_v = str(st.session_state.get(_sk, "") or "").strip()
+            _sample_vals = {
+                str(DEFAULT_COMMERCIAL_SPEC_LEASE.get(_rk, "") or "").strip(),
+                str(DEFAULT_COMMERCIAL_SPEC_SALE.get(_rk, "") or "").strip(),
+            }
+            _sample_vals.discard("")
+            if _cur_v and _cur_v in _sample_vals:
+                safe_set_session_state(_sk, "")
 
     # 1. 상가 필수 점검항목 적용 (매물번호는 개인 매물장 번호용이므로 네이버 크롤링 번호로 덮어쓰지 않음)
     comm_crawled_no = str(data.get("article_no") or data.get("atclNo") or "").strip()
@@ -2809,8 +2827,9 @@ def apply_commercial_crawled_or_doc_data(data: dict, clean_previous: bool = True
         safe_set_session_state("comm_ad_area_contract", str(data["area_exclusive"]))
 
     # 03. 층수
-    if data.get("floor_info") and str(data["floor_info"]).strip() != "- / -":
-        safe_set_session_state("comm_ad_floor_info", str(data["floor_info"]))
+    _fl_clean = str(data.get("floor_info") or "").strip()
+    if _fl_clean and _fl_clean not in ["-", "- / -", "-/-"]:
+        safe_set_session_state("comm_ad_floor_info", _fl_clean)
 
     # 13. 건축물 용도 (매물번호 기준 우선, 없으면 건축물대장)
     if data.get("building_use"):

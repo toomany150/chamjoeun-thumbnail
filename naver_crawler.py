@@ -1413,10 +1413,12 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                                 p_data["maintenance_detail"] = "관리규약 등에 따라 부과 (포함항목: 공용, 전기, 수도)"
                             else:
                                 p_data["maintenance_detail"] = "자체관리 (수도·전기·가스 실사용량 별도 부과)"
-                    # 구 아이비 프록시(proxy_version < 3)가 상가 소재지·건축물용도·사용승인일·주구조·용도지역·용도지구 등을 누락한 경우
+                    # 구 아이비 프록시(proxy_version < 3)가 상가 소재지·층수·건축물용도·사용승인일·주구조·용도지역·용도지구 등을 누락한 경우
                     # fin.land.naver.com에서 누락 항목만 초고속(3초 제한) 보강 시도 (차단 시 무시하고 프록시 결과 그대로 반환)
                     proxy_ver = int(p_json.get("proxy_version", 1) or 1)
-                    check_keys = ("location", "building_use", "approval_date", "move_in_date", "structure", "zone_region", "zone_district") if is_proxy_comm else ("location", "building_use", "approval_date", "move_in_date")
+                    if str(p_data.get("floor_info") or "").strip() in ["-", "- / -", "-/-"]:
+                        p_data["floor_info"] = ""
+                    check_keys = ("location", "floor_info", "building_use", "approval_date", "move_in_date", "structure", "zone_region", "zone_district") if is_proxy_comm else ("location", "floor_info", "building_use", "approval_date", "move_in_date")
                     missing_core = [
                         k for k in check_keys
                         if not str(p_data.get(k) or "").strip()
@@ -1429,7 +1431,7 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                                 for ek, ev in (h_enr or {}).items():
                                     if ev and not str(p_data.get(ek) or "").strip():
                                         p_data[ek] = ev
-                                # SSR data_map 누락 보강 (화장실 수, 입주가능일, 총주차대수, 건축물용도, 주구조, 용도지역, 용도지구, 관리비)
+                                # SSR data_map 누락 보강 (층수, 화장실 수, 입주가능일, 총주차대수, 건축물용도, 주구조, 용도지역, 용도지구, 관리비)
                                 enr_pairs = re.findall(r'_term"[^>]*>(.*?)</div>\s*<div[^>]*_definition"[^>]*>(.*?)</div>', r_enr.text, re.DOTALL)
                                 enr_map = {}
                                 for ek_raw, ev_raw in enr_pairs:
@@ -1437,6 +1439,15 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                                     cv = ' '.join(re.sub(r'<[^>]+>', ' ', ev_raw).split())
                                     if ck and ck not in enr_map:
                                         enr_map[ck] = cv
+                                if not p_data.get("floor_info") and enr_map.get("해당층/총층"):
+                                    raw_efl = enr_map["해당층/총층"]
+                                    m_efl = re.search(r'([저중고\d]+)(?:\s*\([^)]*\))?\s*/\s*(\d+층)', raw_efl)
+                                    if m_efl:
+                                        ef_cur = m_efl.group(1)
+                                        ef_cur = ef_cur if ef_cur.endswith("층") or ef_cur in ("저", "중", "고") else f"{ef_cur}층"
+                                        p_data["floor_info"] = f"{ef_cur} / {m_efl.group(2)}"
+                                    else:
+                                        p_data["floor_info"] = raw_efl.replace(" ", "")
                                 if not p_data.get("move_in_date") and enr_map.get("입주가능일"):
                                     p_data["move_in_date"] = normalize_move_in_date(enr_map["입주가능일"])
                                 if not p_data.get("restroom") and (enr_map.get("화장실 수") or enr_map.get("화장실")):

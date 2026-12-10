@@ -553,6 +553,13 @@ class TestDocumentParser(unittest.TestCase):
         fused_fallback = merge_crawled_and_document_data({"area_exclusive": "57.0", "building_use": ""}, doc)
         self.assertEqual(fused_fallback["building_use"], "제1종 근린생활시설")
 
+        # 5-1. 토지대장의 floor_info('- / -')가 크롤링 층수('1층 / 4층')를 덮어쓰지 않아야 함
+        fused_land = merge_crawled_and_document_data(
+            {"floor_info": "1층 / 4층", "area_exclusive": "57.0"},
+            {"floor_info": "- / -", "zone_region": "일반상업지역"},
+        )
+        self.assertEqual(fused_land["floor_info"], "1층 / 4층")
+
         # 6. 상가 기본값: 현재/추천업종 & 권리금 공란
         self.assertEqual(DEFAULT_COMMERCIAL_SPEC_LEASE["current_use"], "")
         self.assertEqual(DEFAULT_COMMERCIAL_SPEC_LEASE["recommended_use"], "")

@@ -1633,21 +1633,23 @@ def merge_crawled_and_document_data(crawled_data: Dict[str, Any], doc_data: Dict
         merged["area_total"] = doc_data["area_total"]
 
     # 3. 층수: 표제부 총층('총 36층')이 네이버 해당층('25층 / 36층')을 망가뜨리지 않도록 정밀 결합
+    # (토지대장 등의 '- / -', '-' 플레이스홀더는 크롤링 층수를 절대 덮어쓰지 않음)
     if doc_data.get("floor_info"):
         d_fl = str(doc_data["floor_info"]).strip()
-        c_fl = str(merged.get("floor_info") or "").strip()
-        if "/" in d_fl:
-            merged["floor_info"] = d_fl
-        elif d_fl.startswith("총 ") and c_fl and "/" in c_fl:
-            curr_fl = c_fl.split("/")[0].strip()
-            max_fl_m = re.search(r"(\d+층)", d_fl)
-            tot_fl = max_fl_m.group(1) if max_fl_m else c_fl.split("/")[-1].strip()
-            merged["floor_info"] = f"{curr_fl} / {tot_fl}"
-        elif c_fl and "/" in c_fl:
-            tot_fl = c_fl.split("/")[-1].strip()
-            merged["floor_info"] = f"{d_fl} / {tot_fl}"
-        else:
-            merged["floor_info"] = d_fl
+        if d_fl and d_fl not in ["-", "- / -", "-/-", "미상", "확인불가"]:
+            c_fl = str(merged.get("floor_info") or "").strip()
+            if "/" in d_fl:
+                merged["floor_info"] = d_fl
+            elif d_fl.startswith("총 ") and c_fl and "/" in c_fl:
+                curr_fl = c_fl.split("/")[0].strip()
+                max_fl_m = re.search(r"(\d+층)", d_fl)
+                tot_fl = max_fl_m.group(1) if max_fl_m else c_fl.split("/")[-1].strip()
+                merged["floor_info"] = f"{curr_fl} / {tot_fl}"
+            elif c_fl and "/" in c_fl:
+                tot_fl = c_fl.split("/")[-1].strip()
+                merged["floor_info"] = f"{d_fl} / {tot_fl}"
+            else:
+                merged["floor_info"] = d_fl
 
     # 4. 건축물 용도: 매물번호(네이버) 최우선, 없을 때만 건축물대장 보완
     crawl_use = str(merged.get("building_use") or "").strip()
