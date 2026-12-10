@@ -70,7 +70,7 @@ DEFAULT_COMMERCIAL_SPEC_LEASE = {
     "office_reg_no": "제 26530-2026-00009 호",
     "office_address": "부산광역시 사상구 강선로 9, 1층",
     "office_phone": "010-9667-4201",
-    "include_office_info": True,
+    "include_office_info": False,
     "assistant_name": "",
     "assistant_phone": "",
 }
@@ -109,7 +109,7 @@ DEFAULT_COMMERCIAL_SPEC_SALE = {
     "office_reg_no": "제 26530-2026-00009 호",
     "office_address": "부산광역시 사상구 강선로 9, 1층",
     "office_phone": "010-9667-4201",
-    "include_office_info": True,
+    "include_office_info": False,
     "assistant_name": "",
     "assistant_phone": "",
 }

@@ -112,7 +112,8 @@ for _mod in (thumbnail_generator, property_ad_spec, commercial_ad_spec, document
             if _prev_mt is None:
                 if (_mod is document_parser and not hasattr(_mod, "format_location_dong_only")) or \
                    (_mod is naver_crawler and not hasattr(_mod, "_CRAWLER_PATCH_V2")) or \
-                   (_mod is commercial_ad_spec and _mod.DEFAULT_COMMERCIAL_SPEC_LEASE.get("current_use") != ""):
+                   (_mod is property_ad_spec and _mod.DEFAULT_SPEC.get("include_office_info") is not False) or \
+                   (_mod is commercial_ad_spec and (_mod.DEFAULT_COMMERCIAL_SPEC_LEASE.get("current_use") != "" or _mod.DEFAULT_COMMERCIAL_SPEC_LEASE.get("include_office_info") is not False)):
                     _needs_reload = True
             if _needs_reload:
                 importlib.reload(_mod)
@@ -1958,7 +1959,7 @@ for k, v in DEFAULT_SPEC.items():
     if f"ad_{k}" not in st.session_state:
         st.session_state[f"ad_{k}"] = v
 if "ad_include_office_info" not in st.session_state:
-    st.session_state.ad_include_office_info = True
+    st.session_state.ad_include_office_info = False
 if "ad_assistant_name" not in st.session_state:
     st.session_state.ad_assistant_name = ""
 if "ad_assistant_phone" not in st.session_state:
@@ -3289,7 +3290,7 @@ if "house_ad_building_use" not in st.session_state: st.session_state.house_ad_bu
 if "house_ad_structure" not in st.session_state: st.session_state.house_ad_structure = "벽돌구조 / 연와조"
 if "house_ad_approval_date" not in st.session_state: st.session_state.house_ad_approval_date = "1998년 05월 12일"
 if "house_ad_feature" not in st.session_state: st.session_state.house_ad_feature = "마당 넓음 · 올리모델링 완료"
-if "house_ad_include_office" not in st.session_state: st.session_state.house_ad_include_office = True
+if "house_ad_include_office" not in st.session_state: st.session_state.house_ad_include_office = False
 if "house_ad_as_name" not in st.session_state: st.session_state.house_ad_as_name = ""
 if "house_ad_as_phone" not in st.session_state: st.session_state.house_ad_as_phone = ""
 
@@ -3312,7 +3313,7 @@ if "factory_ad_parking" not in st.session_state: st.session_state.factory_ad_par
 if "factory_ad_move_in_date" not in st.session_state: st.session_state.factory_ad_move_in_date = "즉시입주 협의가능"
 if "factory_ad_approval_date" not in st.session_state: st.session_state.factory_ad_approval_date = "2015년 10월 20일"
 if "factory_ad_direction" not in st.session_state: st.session_state.factory_ad_direction = "남향 (주출입구 기준)"
-if "factory_ad_include_office" not in st.session_state: st.session_state.factory_ad_include_office = True
+if "factory_ad_include_office" not in st.session_state: st.session_state.factory_ad_include_office = False
 if "factory_ad_as_name" not in st.session_state: st.session_state.factory_ad_as_name = ""
 if "factory_ad_as_phone" not in st.session_state: st.session_state.factory_ad_as_phone = ""
 
@@ -5874,7 +5875,7 @@ def render_tab_house_ad():
         st.text_input("15. 주요 특징", key="house_ad_feature", on_change=_sync_house_ad_to_thumb_poster)
 
         st.markdown("#### 🏢 중개사무소 정보")
-        st.checkbox("중개사무소 정보 포함", value=True, key="house_ad_include_office")
+        st.checkbox("중개사무소 정보 포함", key="house_ad_include_office")
         c_as1, c_as2 = st.columns(2)
         with c_as1:
             st.text_input("소속공인중개사(직원) 성명", key="house_ad_as_name", placeholder="미입력 시 생략")
@@ -6592,7 +6593,7 @@ def render_tab_comm_ad():
             "office_reg_no": st.session_state.get("comm_ad_office_reg_no", "제 26530-2026-00009 호"),
             "office_address": st.session_state.get("comm_ad_office_address", "부산광역시 사상구 강선로 9, 1층"),
             "office_phone": st.session_state.get("comm_ad_office_phone", "010-9667-4201"),
-            "include_office_info": st.session_state.get("comm_ad_include_office_info", True),
+            "include_office_info": st.session_state.get("comm_ad_include_office_info", False),
             "assistant_name": st.session_state.get("comm_ad_assistant_name", ""),
             "assistant_phone": st.session_state.get("comm_ad_assistant_phone", ""),
         }
@@ -6754,7 +6755,7 @@ def render_tab_factory_ad():
         st.text_input("15. 주출입구 방향", key="factory_ad_direction")
 
         st.markdown("#### 🏢 중개사무소 정보")
-        st.checkbox("중개사무소 정보 포함", value=True, key="factory_ad_include_office")
+        st.checkbox("중개사무소 정보 포함", key="factory_ad_include_office")
         c_fas1, c_fas2 = st.columns(2)
         with c_fas1:
             st.text_input("소속공인중개사(직원) 성명", key="factory_ad_as_name", placeholder="미입력 시 생략")
