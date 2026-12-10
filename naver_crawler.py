@@ -826,6 +826,62 @@ _LEGACY_PROXY_ENTRANCE_FIX = {'복도식': '계단식', '복합식': '복도식'
 HEAT_MAP = {'HT001': '개별난방', 'HT002': '지역난방', 'HT003': '중앙난방'}
 
 
+def _extract_zoning_and_structure_from_desc(desc_text: str) -> Dict[str, str]:
+    """네이버 매물 설명(articleDescription) 및 텍스트에서 용도지역·용도지구·주구조를 정밀 추출합니다."""
+    out = {}
+    if not desc_text:
+        return out
+    # 탭/콜론/공백 구분 (예: '용도지역\t일반상업지역\t주구조\t철근콘크리트구조')
+    z_m = re.search(r"용도\s*지역\s*[:|\t ]+\s*([^\t\n\r|]+)", desc_text)
+    if z_m:
+        zv = z_m.group(1).strip()
+        if zv and zv not in ["-", "미상", "확인불가", "없음"]:
+            out["zone_region"] = zv
+    d_m = re.search(r"용도\s*지구(?:[/·]구역)?\s*[:|\t ]+\s*([^\t\n\r|]+)", desc_text)
+    if d_m:
+        dv = d_m.group(1).strip()
+        if dv and dv not in ["-", "미상", "확인불가", "없음"]:
+            out["zone_district"] = dv
+    s_m = re.search(r"주\s*구조\s*[:|\t ]+\s*([^\t\n\r|]+)", desc_text)
+    if s_m:
+        sv = s_m.group(1).strip()
+        if sv and sv not in ["-", "미상", "확인불가", "없음"]:
+            out["structure"] = sv
+
+    # 본문 키워드 폴백
+    desc_cond = re.sub(r"\s+", "", desc_text)
+    if not out.get("zone_region"):
+        for zr in [
+            "중심상업지역", "일반상업지역", "근린상업지역", "유통상업지역",
+            "준주거지역", "제1종일반주거지역", "제2종일반주거지역", "제3종일반주거지역",
+            "제1종전용주거지역", "제2종전용주거지역", "준공업지역", "일반공업지역",
+            "전용공업지역", "자연녹지지역", "계획관리지역", "생산관리지역", "보전관리지역"
+        ]:
+            if zr in desc_cond:
+                out["zone_region"] = zr
+                break
+    if not out.get("zone_district"):
+        found_d = [
+            zd for zd in [
+                "가로구역별최고높이제한지역", "지구단위계획구역", "방화지구",
+                "시가지경관지구", "자연경관지구", "고도지구", "개발제한구역", "과밀억제권역"
+            ]
+            if zd in desc_cond
+        ]
+        if found_d:
+            out["zone_district"] = ", ".join(found_d)
+    if not out.get("structure"):
+        for cs in [
+            "철골철근콘크리트구조", "철골철근콘크리트조", "철근콘크리트구조", "철근콘크리트조",
+            "철골콘크리트구조", "일반철골구조", "경량철골구조", "철골구조", "철골조",
+            "시멘트벽돌조", "벽돌구조", "벽돌조", "연와조", "조적조", "목구조"
+        ]:
+            if cs in desc_cond:
+                out["structure"] = cs
+                break
+    return out
+
+
 def normalize_move_in_date(raw_val: Any) -> str:
     """'즉시입주 협의 가능' / '즉시입주 (협의가능)' 같은 중복 표현을 깔끔하게 '즉시입주'(또는 '즉시입점')로 정리합니다."""
     if not raw_val:
@@ -1089,6 +1145,28 @@ def parse_naver_next_hydration(html: str) -> Dict[str, Any]:
     art_desc = detail_article.get('articleDescription', '')
     if art_desc:
         res['article_description'] = art_desc
+        # 매물설명(articleDescription) 내 용도지역 · 용도지구 · 주구조 추출
+        desc_extra = _extract_zoning_and_structure_from_desc(art_desc)
+        for dk, dv in desc_extra.items():
+            if dv and not res.get(dk):
+                res[dk] = dv
+
+    # JSON 객체 내 주구조 / 용도지역 / 용도지구 직접 탐색
+    for st_key in ("buildingStructureName", "buildingStructure", "mainStructure", "structureName"):
+        sv = detail_article.get(st_key) or fac.get(st_key)
+        if sv and str(sv).strip() not in ["-", "미상", "없음"] and not res.get("structure"):
+            res["structure"] = str(sv).strip()
+            break
+    for zr_key in ("useAreaName", "zoningName", "landUseName", "zoneRegion"):
+        zv = detail_article.get(zr_key) or fac.get(zr_key)
+        if zv and str(zv).strip() not in ["-", "미상", "없음"] and not res.get("zone_region"):
+            res["zone_region"] = str(zv).strip()
+            break
+    for zd_key in ("useDistrictName", "zoneDistrict", "districtName"):
+        dv = detail_article.get(zd_key) or fac.get(zd_key)
+        if dv and str(dv).strip() not in ["-", "미상", "없음"] and not res.get("zone_district"):
+            res["zone_district"] = str(dv).strip()
+            break
 
     # 10-2. 관리비 및 관리비 세부내역 (queries 내 관리비 객체 또는 basic_info / articleDescription 탐색)
     maint_obj = (
@@ -1224,11 +1302,12 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                                 p_data["maintenance_detail"] = "관리규약 등에 따라 부과 (포함항목: 공용, 전기, 수도)"
                             else:
                                 p_data["maintenance_detail"] = "자체관리 (수도·전기·가스 실사용량 별도 부과)"
-                    # 구 아이비 프록시(proxy_version < 3)가 상가 소재지·건축물용도·사용승인일·화장실·입주가능일 등을 누락한 경우
+                    # 구 아이비 프록시(proxy_version < 3)가 상가 소재지·건축물용도·사용승인일·주구조·용도지역·용도지구 등을 누락한 경우
                     # fin.land.naver.com에서 누락 항목만 초고속(3초 제한) 보강 시도 (차단 시 무시하고 프록시 결과 그대로 반환)
                     proxy_ver = int(p_json.get("proxy_version", 1) or 1)
+                    check_keys = ("location", "building_use", "approval_date", "move_in_date", "structure", "zone_region", "zone_district") if is_proxy_comm else ("location", "building_use", "approval_date", "move_in_date")
                     missing_core = [
-                        k for k in ("location", "building_use", "approval_date", "move_in_date")
+                        k for k in check_keys
                         if not str(p_data.get(k) or "").strip()
                     ]
                     if proxy_ver < 3 and missing_core:
@@ -1239,7 +1318,7 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                                 for ek, ev in (h_enr or {}).items():
                                     if ev and not str(p_data.get(ek) or "").strip():
                                         p_data[ek] = ev
-                                # SSR data_map 누락 보강 (화장실 수, 입주가능일, 총주차대수, 건축물용도, 관리비)
+                                # SSR data_map 누락 보강 (화장실 수, 입주가능일, 총주차대수, 건축물용도, 주구조, 용도지역, 용도지구, 관리비)
                                 enr_pairs = re.findall(r'_term"[^>]*>(.*?)</div>\s*<div[^>]*_definition"[^>]*>(.*?)</div>', r_enr.text, re.DOTALL)
                                 enr_map = {}
                                 for ek_raw, ev_raw in enr_pairs:
@@ -1253,6 +1332,16 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                                     p_data["restroom"] = enr_map.get("화장실 수") or enr_map.get("화장실")
                                 if not p_data.get("building_use") and enr_map.get("건축물용도"):
                                     p_data["building_use"] = enr_map["건축물용도"]
+                                for st_k in ("주구조", "건축물구조", "구조"):
+                                    if not p_data.get("structure") and enr_map.get(st_k) and enr_map[st_k].strip() not in ["-", "미상"]:
+                                        p_data["structure"] = enr_map[st_k].strip()
+                                        break
+                                if not p_data.get("zone_region") and enr_map.get("용도지역") and enr_map["용도지역"].strip() not in ["-", "미상"]:
+                                    p_data["zone_region"] = enr_map["용도지역"].strip()
+                                for zd_k in ("용도지구", "용도지구/구역", "용도구역"):
+                                    if not p_data.get("zone_district") and enr_map.get(zd_k) and enr_map[zd_k].strip() not in ["-", "미상"]:
+                                        p_data["zone_district"] = enr_map[zd_k].strip()
+                                        break
                                 if not p_data.get("location"):
                                     ldn_m = re.search(r'\\?"legalDivisionNumber\\?"\s*:\s*\\?"(\d{10})\\?"', r_enr.text)
                                     if ldn_m and ldn_m.group(1) in _LEGAL_DIVISION_MAP:
@@ -1461,14 +1550,16 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                     break
 
             # 상가 주구조, 용도지역, 용도지구, 화장실
-            for st_k in ["주구조", "구조"]:
-                if st_k in data_map and data_map[st_k].strip():
+            for st_k in ["주구조", "건축물구조", "구조"]:
+                if st_k in data_map and data_map[st_k].strip() not in ["", "-", "미상"]:
                     res_data["structure"] = data_map[st_k].strip()
                     break
-            if "용도지역" in data_map:
+            if "용도지역" in data_map and data_map["용도지역"].strip() not in ["", "-", "미상"]:
                 res_data["zone_region"] = data_map["용도지역"].strip()
-            if "용도지구" in data_map:
-                res_data["zone_district"] = data_map["용도지구"].strip()
+            for zd_k in ["용도지구", "용도지구/구역", "용도구역"]:
+                if zd_k in data_map and data_map[zd_k].strip() not in ["", "-", "미상"]:
+                    res_data["zone_district"] = data_map[zd_k].strip()
+                    break
             if "화장실" in data_map:
                 res_data["restroom"] = data_map["화장실"].strip()
             elif "화장실 수" in data_map:
@@ -1606,8 +1697,14 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                 except Exception:
                     continue
 
-            # 관리비 및 세부내역 추출 (raw HTML 대신 정제된 data_map과 매물설명 텍스트만 전달)
+            # 매물설명(articleDescription) 내 용도지역 · 용도지구 · 주구조 보강
             desc_joined = "\n".join(article_desc_parts)
+            desc_zs = _extract_zoning_and_structure_from_desc(desc_joined)
+            for dk, dv in desc_zs.items():
+                if dv and not res_data.get(dk):
+                    res_data[dk] = dv
+
+            # 관리비 및 세부내역 추출 (raw HTML 대신 정제된 data_map과 매물설명 텍스트만 전달)
             is_comm_ssr = any(k in str(res_data.get("building_use", "")) for k in ["근린생활", "상가", "판매", "업무", "점포", "사무실"]) or bool(res_data.get("premium_fee"))
             fee_s1, detail_s1 = extract_maintenance_fee_and_detail(data_map=data_map, text_content=desc_joined, is_commercial=is_comm_ssr)
             if fee_s1 and not res_data.get("maintenance_fee"):
