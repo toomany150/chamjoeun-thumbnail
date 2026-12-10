@@ -42,7 +42,7 @@ def get_font(font_name: str, size: int) -> ImageFont.FreeTypeFont:
 # ----------------------------------------------------
 DEFAULT_COMMERCIAL_SPEC_LEASE = {
     "comm_mode": "lease",  # "lease" or "sale"
-    "location": "부산광역시 사상구 괘법동 560-1, 1층",
+    "location": "부산광역시 사상구 괘법동",
     "area_exclusive": "82.64",    # 전용 25평 (㎡)
     "area_contract": "125.00",    # 계약/공급면적 (㎡)
     "floor_info": "1층 / 지상 5층",
@@ -50,13 +50,13 @@ DEFAULT_COMMERCIAL_SPEC_LEASE = {
     "maintenance_fee": "월 15만 원",
     "maintenance_detail": "공용관리비 약 10만 원 (수도·전기·가스는 실사용량에 따라 별도 부과)",
     "trade_type": "월세",
-    "price_text": "보증금 3,000만 원 / 월 180만 원",
-    "premium_fee": "무권리 (권리금 없음)",
+    "price_text": "보증금 3,000만원 / 월세 180만원",
+    "premium_fee": "",
     "direction": "남서향 (주된 출입구 기준)",
     "move_in_date": "즉시입점 협의가능",
     "parking": "총 20대 (점포 무료주차 1대 / 고객 유료 주차타워 완비)",
-    "current_use": "커피전문점 성업중 (원상복구 및 시설협의 가능)",
-    "recommended_use": "카페, 음식점, 베이커리, 판매점, 뷰티샵, 사무실 등",
+    "current_use": "",
+    "recommended_use": "",
     "building_use": "제1종 근린생활시설 (휴게음식점)",
     "zone_region": "일반상업지역",
     "zone_district": "방화지구, 지구단위계획구역",
@@ -77,7 +77,7 @@ DEFAULT_COMMERCIAL_SPEC_LEASE = {
 
 DEFAULT_COMMERCIAL_SPEC_SALE = {
     "comm_mode": "sale",
-    "location": "부산광역시 사상구 사상로 190, 1층~3층 통상가",
+    "location": "부산광역시 사상구 괘법동",
     "area_exclusive": "396.69",   # 전용 120평
     "area_contract": "528.92",    # 계약/연면적 160평
     "floor_info": "1~3층 / 총 5층",
@@ -85,17 +85,17 @@ DEFAULT_COMMERCIAL_SPEC_SALE = {
     "maintenance_fee": "자체관리",
     "maintenance_detail": "임차인 실사용량 각 점포별 직접 납부 (공용관리비 실비 정산)",
     "trade_type": "매매",
-    "price_text": "15억 원",
-    "deposit_rent_summary": "보증금 8,000만 원 / 월 650만 원",
+    "price_text": "15억원",
+    "deposit_rent_summary": "보증금 8,000만원 / 월세 650만원",
     "loan_amount": "6억 원 (대출 승계 가능)",
-    "actual_investment": "8억 2,000만 원 (실투자금)",
+    "actual_investment": "8억 2,000만원 (실투자금)",
     "yield_rate": "확정 수익률 연 6.8% (안정적인 고수익)",
-    "premium_fee": "해당사항 없음 (우량 임차인 성업중)",
+    "premium_fee": "",
     "direction": "동향 (대로변 주출입구 기준)",
     "move_in_date": "임대차 승계 매매 (안정적인 월세수입 즉시 발생)",
     "parking": "총 12대 자주식 주차장",
-    "current_use": "1층 프랜차이즈 카페, 2층 병의원, 3층 학원 성업중",
-    "recommended_use": "수익형 부동산 투자 및 안정적 월세 임대사업용",
+    "current_use": "",
+    "recommended_use": "",
     "building_use": "제1종 및 제2종 근린생활시설",
     "zone_region": "일반상업지역",
     "zone_district": "방화지구, 지구단위계획구역",
@@ -168,10 +168,10 @@ def get_commercial_spec_table_data(data: dict) -> list[dict]:
 
     # 가격 표시
     trade = str(data.get("trade_type", "매매" if is_sale else "월세")).strip()
-    price = str(data.get("price_text", "15억 원" if is_sale else "보증금 3,000만 원 / 월 180만 원")).strip()
+    price = str(data.get("price_text", "15억원" if is_sale else "보증금 3,000만원 / 월세 180만원")).strip()
 
     items = [
-        {"num": 1, "name": "소재지", "val": data.get("location", ""), "guide": "[법정 필수] 동·리·지번 명시 (상가 호수는 의뢰인 동의 시 층수만 표기 가능)"},
+        {"num": 1, "name": "소재지", "val": data.get("location", ""), "guide": "[법정 필수] 상가 소재지는 동까지만 표기"},
         {"num": 2, "name": "면적 (전용/계약)", "val": area_display, "guide": "[법정 필수] 전용면적(바닥면적) ㎡ 필수 표기 (계약면적 및 전용률 병기)"},
         {"num": 3, "name": "해당층 / 총층수", "val": data.get("floor_info", ""), "guide": "[법정 필수] 해당 점포 층수 및 건물 전체 지상/지하 총층수 명시"},
         {"num": 4, "name": "화장실 구분", "val": data.get("restroom", "내부 남녀구분 화장실"), "guide": "[상가 특화] 주거용이 아니므로 방수 제외, 화장실 형태 명시 (국토교통부 고시 준수)"},
@@ -197,16 +197,25 @@ def get_commercial_spec_table_data(data: dict) -> list[dict]:
         
         items.append({"num": 8, "name": "수익률 & 투자금 분석", "val": "\n".join(invest_lines), "guide": "[상가 실무] 수익형 매매 핵심 투자 분석 (기임대차 내역, 대출금, 실투자금, 수익률)"})
     else:
-        # 임차 시: 권리금 정보
-        prem = data.get("premium_fee", "무권리 (권리금 없음)")
-        items.append({"num": 8, "name": "권리금 유무", "val": prem, "guide": "[상가 실무] 상가 임대차 핵심 (무권리, 시설/바닥 권리금 협의 여부)"})
+        # 임차 시: 권리금 정보 (매물번호에 없으면 공란)
+        prem = str(data.get("premium_fee", "") or "").strip()
+        items.append({"num": 8, "name": "권리금 유무", "val": prem, "guide": "[상가 실무] 상가 임대차 핵심 (매물번호 기준, 없으면 공란)"})
+
+    curr_u = str(data.get("current_use", "") or "").strip()
+    rec_u = str(data.get("recommended_use", "") or "").strip()
+    biz_lines = []
+    if curr_u:
+        biz_lines.append(f"• 현재: {curr_u}")
+    if rec_u:
+        biz_lines.append(f"• 추천: {rec_u}")
+    biz_val = "\n".join(biz_lines)
 
     items.extend([
         {"num": 9, "name": "방향 (출입구 기준)", "val": data.get("direction", "남향 (주된 출입구 기준)"), "guide": "[법정 필수] 비주거용 건축물이므로 '주된 출입구 기준' 명시 필수"},
         {"num": 10, "name": "입점(입주)가능일", "val": data.get("move_in_date", "즉시입점 협의가능"), "guide": "[법정 필수] 즉시입점 또는 구체적 입점 협의일 명시"},
-        {"num": 11, "name": "총주차대수", "val": data.get("parking", "총 20대 (점포 1대 무료)"), "guide": "[법정 필수] 건축물대장상 총 주차대수 명시 (점포 무료/유료 조건 병기)"},
-        {"num": 12, "name": "현재 / 추천 업종", "val": f"• 현재: {data.get('current_use', '공실')}\n• 추천: {data.get('recommended_use', '일반음식점, 카페, 판매점 등')}", "guide": "[상가 실무] 업종 인허가 적합성 및 기존 행정처분 승계 여부 확인"},
-        {"num": 13, "name": "건축물 용도", "val": data.get("building_use", "제1종 근린생활시설"), "guide": "[법정 필수] 중개대상물 종류: 건축물대장상 법정 주용도 (제1·2종 근생 등)"},
+        {"num": 11, "name": "총주차대수", "val": data.get("parking", ""), "guide": "[법정 필수] 건축물대장상 총 주차대수 명시"},
+        {"num": 12, "name": "현재 / 추천 업종", "val": biz_val, "guide": "[상가 실무] 미입력 시 공란"},
+        {"num": 13, "name": "건축물 용도", "val": data.get("building_use", ""), "guide": "[법정 필수] 매물번호 기준 우선, 없을 시 건축물대장 법정 주용도"},
     ])
 
     # 14. 용도지역 및 용도지구 (상가 인허가 필수)

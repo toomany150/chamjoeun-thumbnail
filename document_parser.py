@@ -1271,25 +1271,67 @@ def merge_building_registers(title_data: Dict[str, Any], exclusive_data: Dict[st
     return merged
 
 
+def format_commercial_location_dong_only(raw_loc: str) -> str:
+    """
+    상가 소재지를 '동(또는 읍·면·가·리)'까지만 깔끔하게 정제합니다.
+    예:
+      '부산광역시 사상구 괘법동 560-1, 1층' -> '부산광역시 사상구 괘법동'
+      '부산시 사상구 덕포동 795 (사상중흥S-클래스)' -> '부산시 사상구 덕포동'
+      '부산광역시 중구 중앙동4가 15-2' -> '부산광역시 중구 중앙동4가'
+      '일반상가' / '부산 사상구 사상로 212,보배공인중개사사무소' -> '' (오추출 차단)
+    """
+    if not raw_loc:
+        return ""
+    s = str(raw_loc).strip()
+    if not s or s in ["상가", "일반상가", "근린상가", "상가건물", "점포", "사무실", "-", "미상"]:
+        return ""
+    if any(bw in s for bw in ["공인중개사", "중개사무소", "부동산사무소"]):
+        return ""
+
+    # 괄호 건물명 및 콤마 뒤 호실/층수 제거
+    s = re.sub(r"\([^)]*\)", " ", s)
+    s = s.split(",")[0].strip()
+    s = re.sub(r"\s+", " ", s).strip()
+
+    # 시/도 + 구/군 + 동(또는 동1가/읍/면/리) 까지만 추출
+    # 예: '부산광역시 사상구 괘법동 560-1' -> '부산광역시 사상구 괘법동'
+    m_dong = re.search(
+        r"^(.*?(?:[가-힣0-9]+(?:동\d*가|로\d*가|동|읍|면))(?:\s+[가-힣0-9]+리)?)(?=\s|$|\d|산\d)",
+        s
+    )
+    if m_dong:
+        return re.sub(r"\s+", " ", m_dong.group(1)).strip()
+
+    # 동/읍/면이 없는 도로명 주소라면 번지 숫자 앞까지 정제
+    m_road = re.search(r"^(.*?(?:[가-힣0-9]+(?:구|군|시)))(?=\s|$)", s)
+    if m_road:
+        return re.sub(r"\s+", " ", m_road.group(1)).strip()
+    return s
+
+
 def merge_crawled_and_document_data(crawled_data: Dict[str, Any], doc_data: Dict[str, Any]) -> Dict[str, Any]:
     """
-    [핵심 스마트 융합 함수: 네이버 크롤링 + 건축물대장 융합 모드]
-    네이버 매물 크롤링 데이터와 건축물대장(표제부/전유부) 데이터를 결합하되,
-    공인중개사법상 법적 책임이 따르는 [공부상 항목]은 건축물대장 기준을 100% 최우선(Master)으로 적용하고,
-    네이버에만 있는 거래금액, 거래형태, 방향, 매물특징, 관리비 등은 네이버 데이터를 유지합니다.
-    공부상 미확인 항목은 임의의 추정값을 넣지 않고 '공부상 미기재'로 안전하게 표기합니다.
+    [핵심 스마트 융합 함수: 네이버 크롤링 + 건축물대장/토지이용계획원 융합 모드]
+    - 건축물대장/토지이용계획원이 없으면 매물번호(네이버 크롤링) 기준 적용
+    - 동시 입력 시 항목별 우선순위:
+      1) 면적(전용/공급/계약): 매물번호(네이버) 최우선 (없을 때만 대장)
+      2) 건축물 용도: 매물번호(네이버) 최우선 (없을 때만 대장)
+      3) 권리금 유무: 매물번호(네이버) 기준 (없으면 공란 '')
+      4) 소재지 · 총주차대수 · 주구조 · 사용승인일 · 층수: 건축물대장 최우선 (없으면 매물번호)
+      5) 용도지역 · 용도지구: 토지이용계획원(공적서류) 최우선 (없으면 매물번호)
     """
     merged = dict(crawled_data or {})
     if not doc_data:
-        # doc_data가 없더라도, 공부상 필수 항목 중 누락된 것은 '공부상 미기재'로 안전 보정
+        # 건축물대장이 없다면 매물번호(크롤링) 기준 그대로 유지 (주차/준공일이 아예 비어있을 때만 안전 표기)
         if not merged.get("parking") or str(merged.get("parking")).strip() in ["-", "0대", "총 0대", "없음"]:
             merged["parking"] = "공부상 미기재 (주차불가)"
         if not merged.get("approval_date") or str(merged.get("approval_date")).strip() in ["-", "미상"]:
             merged["approval_date"] = "공부상 미기재"
+        if "premium_fee" not in merged:
+            merged["premium_fee"] = ""
         return merged
 
-    # 1. 건축물대장 기준 최우선 덮어쓰기 항목들 (공부상 법적 기재사항)
-    # 단, OCR 노이즈나 불완전 주소로 네이버의 완전한 지번 주소를 훼손하지 않도록 지능형 검증 적용!
+    # 1. 소재지: 건축물대장 최우선 (단 OCR 노이즈/지번 누락 시 지능형 보호)
     raw_doc_loc = str(doc_data.get("location") or "").strip()
     clean_doc_loc = _sanitize_location_str(raw_doc_loc)
     crawl_loc = str(merged.get("location") or "").strip()
@@ -1298,8 +1340,6 @@ def merge_crawled_and_document_data(crawled_data: Dict[str, Any], doc_data: Dict
         doc_has_num = _addr_has_lot_or_road_number(clean_doc_loc)
         crawl_has_num = _addr_has_lot_or_road_number(crawl_loc)
         if doc_has_num:
-            # 건축물대장 주소가 지번/도로명 번호까지 완전하면 대장 최우선!
-            # 단, 대장 주소에 괄호(단지명 동)가 없고 크롤링 주소에 (단지명 동)이 있으면 보기 좋게 병기
             if "(" not in clean_doc_loc and "(" in crawl_loc:
                 m_paren = re.search(r"(\([^()]{2,50}\))\s*$", crawl_loc)
                 if m_paren:
@@ -1308,29 +1348,37 @@ def merge_crawled_and_document_data(crawled_data: Dict[str, Any], doc_data: Dict
         elif not crawl_has_num:
             merged["location"] = clean_doc_loc
         else:
-            # 대장 OCR에서 지번 숫자가 누락된 경우(예: '부산광역시 사상구 덕포동'만 읽힘)
-            # 크롤링 주소가 같은 동/리이고 지번까지 완전하면 크롤링 완전 주소 유지 (시/도만 정식 명칭으로 보정)
             doc_dong = re.search(r"([가-힣0-9]+(?:동|리|가))", clean_doc_loc)
             if doc_dong and doc_dong.group(1) in crawl_loc:
                 merged["location"] = crawl_loc
             else:
                 merged["location"] = clean_doc_loc
 
-    if doc_data.get("area_exclusive"):
+    # 2. 면적(전용/공급/계약): 매물번호(네이버) 최우선! 매물번호에 없을 때만 건축물대장 보완
+    if not str(merged.get("area_exclusive") or "").strip() and doc_data.get("area_exclusive"):
         merged["area_exclusive"] = doc_data["area_exclusive"]
-    if doc_data.get("area_supply"):
-        merged["area_supply"] = doc_data["area_supply"]
-    elif doc_data.get("area_exclusive") and not merged.get("area_supply"):
-        merged["area_supply"] = doc_data["area_exclusive"]
+    if not str(merged.get("area_supply") or "").strip():
+        if doc_data.get("area_supply"):
+            merged["area_supply"] = doc_data["area_supply"]
+        elif merged.get("area_exclusive"):
+            merged["area_supply"] = merged["area_exclusive"]
+    if not str(merged.get("area_contract") or "").strip():
+        if doc_data.get("area_contract"):
+            merged["area_contract"] = doc_data["area_contract"]
+        elif merged.get("area_supply"):
+            merged["area_contract"] = merged["area_supply"]
+    if doc_data.get("area_land") and not str(merged.get("area_land") or "").strip():
+        merged["area_land"] = doc_data["area_land"]
+    if doc_data.get("area_total") and not str(merged.get("area_total") or "").strip():
+        merged["area_total"] = doc_data["area_total"]
 
-    # 층수: 표제부 총층('총 36층')이 네이버 해당층('25층 / 36층')을 망가뜨리지 않도록 정밀 결합
+    # 3. 층수: 표제부 총층('총 36층')이 네이버 해당층('25층 / 36층')을 망가뜨리지 않도록 정밀 결합
     if doc_data.get("floor_info"):
         d_fl = str(doc_data["floor_info"]).strip()
         c_fl = str(merged.get("floor_info") or "").strip()
         if "/" in d_fl:
             merged["floor_info"] = d_fl
         elif d_fl.startswith("총 ") and c_fl and "/" in c_fl:
-            # 표제부 총층 + 네이버 해당층 결합 (예: '25층' + '36층' -> '25층 / 36층')
             curr_fl = c_fl.split("/")[0].strip()
             max_fl_m = re.search(r"(\d+층)", d_fl)
             tot_fl = max_fl_m.group(1) if max_fl_m else c_fl.split("/")[-1].strip()
@@ -1341,54 +1389,71 @@ def merge_crawled_and_document_data(crawled_data: Dict[str, Any], doc_data: Dict
         else:
             merged["floor_info"] = d_fl
 
-    # 14. 건축물 용도: 매물번호(네이버) 값이 있으면 네이버 값 최우선 유지, 없을 때만 대장 값 보완
+    # 4. 건축물 용도: 매물번호(네이버) 최우선, 없을 때만 건축물대장 보완
     crawl_use = str(merged.get("building_use") or "").strip()
     clean_doc_use = _sanitize_building_use(doc_data.get("building_use", ""))
-    if not crawl_use or crawl_use in ["-", "미상", "공부상 미기재"]:
+    if not crawl_use or crawl_use in ["-", "미상", "공부상 미기재", "일반상가", "상가"]:
         if clean_doc_use:
             merged["building_use"] = clean_doc_use
 
+    # 5. 용도지역 / 용도지구: 첨부하는 토지이용계획원(공적서류) 최우선, 없으면 매물번호 기준 유지
+    doc_z_reg = str(doc_data.get("zone_region") or "").strip()
+    doc_z_dist = str(doc_data.get("zone_district") or "").strip()
+    if doc_z_reg and doc_z_reg not in ["-", "미상", "해당사항 없음"]:
+        merged["zone_region"] = doc_z_reg
+    if doc_z_dist and doc_z_dist not in ["-", "미상"]:
+        merged["zone_district"] = doc_z_dist
+
+    # 6. 주구조: 건축물대장 최우선, 없으면 매물번호 기준 유지
     clean_doc_struct = _sanitize_structure(doc_data.get("structure", ""))
     if clean_doc_struct:
         merged["structure"] = clean_doc_struct
 
-    # 사용승인일: 건축물대장에서 유효한 사용승인일이 실제 추출된 경우에만 대장 최우선 덮어쓰기,
-    # 그렇지 않으면 네이버 크롤링 사용승인일을 그대로 보존 (기본 예시값으로 덮어쓰기 금지)
+    # 7. 사용승인일: 건축물대장 최우선, 없으면 매물번호 기준 유지
     doc_app = str(doc_data.get("approval_date") or "").strip()
     if doc_app and doc_app not in ["-", "미상", "확인불가", "공부상 미기재"] and _is_valid_approval_date(doc_app):
         merged["approval_date"] = doc_app
 
-    # 13. 해당면적 세대수: 매물번호(네이버) 값이 있으면 네이버 값 최우선 유지, 없을 때만 대장 값 보완
+    # 8. 해당면적 세대수: 매물번호(네이버) 최우선, 없을 때만 대장 보완
     crawl_hh = str(merged.get("households") or "").strip()
     if not crawl_hh or crawl_hh in ["-", "미상", "확인불가", "공부상 미기재"]:
         if doc_data.get("households"):
             merged["households"] = str(doc_data["households"]).strip()
 
-    # 12. 총주차대수: 매물번호(네이버) 값이 있으면 네이버 값 최우선 유지 (대장 공용주차장 면적 '46.8719' 등 덮어쓰기 원천 차단)
-    crawl_pk = str(merged.get("parking") or "").strip()
-    crawl_pk_m = re.search(r"(\d[\d,]*)\s*대", crawl_pk)
-    crawl_pk_cnt = int(crawl_pk_m.group(1).replace(",", "")) if crawl_pk_m else -1
-    has_valid_crawl_pk = bool(
-        crawl_pk
-        and crawl_pk not in ["-", "0대", "총 0대", "없음", "공부상 미기재", "공부상 미기재 (주차불가)"]
-        and crawl_pk_cnt != 0
-        and not re.match(r"^\d+\.\d+$", crawl_pk)
+    # 9. 총주차대수: 건축물대장 최우선! (단 OCR 소수점 면적 '46.8719' 등 노이즈는 차단, 대장 미확인 시 매물번호 유지)
+    p_val = str(doc_data.get("parking") or "").strip()
+    p_num_m = re.search(r"(\d[\d,]*)\s*대", p_val)
+    p_cnt = int(p_num_m.group(1).replace(",", "")) if p_num_m else -1
+    has_valid_doc_pk = bool(
+        p_val
+        and "대" in p_val
+        and p_cnt > 0
+        and not re.match(r"^\d+\.\d+$", p_val)
     )
-
-    if not has_valid_crawl_pk:
-        p_val = str(doc_data.get("parking") or "").strip()
-        p_num_m = re.search(r"(\d[\d,]*)\s*대", p_val)
-        p_cnt = int(p_num_m.group(1).replace(",", "")) if p_num_m else -1
-        if p_val and "대" in p_val and p_cnt > 0 and not re.match(r"^\d+\.\d+$", p_val):
-            merged["parking"] = p_val
-        else:
+    if has_valid_doc_pk:
+        merged["parking"] = p_val
+    else:
+        crawl_pk = str(merged.get("parking") or "").strip()
+        crawl_pk_m = re.search(r"(\d[\d,]*)\s*대", crawl_pk)
+        crawl_pk_cnt = int(crawl_pk_m.group(1).replace(",", "")) if crawl_pk_m else -1
+        has_valid_crawl_pk = bool(
+            crawl_pk
+            and crawl_pk not in ["-", "0대", "총 0대", "없음", "공부상 미기재", "공부상 미기재 (주차불가)"]
+            and crawl_pk_cnt != 0
+            and not re.match(r"^\d+\.\d+$", crawl_pk)
+        )
+        if not has_valid_crawl_pk:
             merged["parking"] = "공부상 미기재 (주차불가)"
+
+    # 승강기 정보 (대장 기준 보완)
+    if doc_data.get("elevator") and not merged.get("elevator"):
+        merged["elevator"] = doc_data["elevator"]
 
     # 사용승인일 미기재 안전 보정
     if not merged.get("approval_date") or str(merged.get("approval_date")).strip() in ["-", "미상"]:
         merged["approval_date"] = "공부상 미기재"
 
-    # 거래가격·거래형태·현관구조는 건축물대장에 없으므로 네이버 크롤링 원본 100% 보존
+    # 거래가격·거래형태·현관구조·권리금은 매물번호(네이버) 원본 보존 (권리금은 없으면 공란 '')
     if crawled_data:
         if crawled_data.get("price_text"):
             merged["price_text"] = crawled_data["price_text"]
@@ -1398,6 +1463,9 @@ def merge_crawled_and_document_data(crawled_data: Dict[str, Any], doc_data: Dict
             merged["trade_type"] = crawled_data["trade_type"]
         if crawled_data.get("entrance_type"):
             merged["entrance_type"] = crawled_data["entrance_type"]
+        merged["premium_fee"] = str(crawled_data.get("premium_fee") or "").strip()
+    elif "premium_fee" not in merged:
+        merged["premium_fee"] = ""
 
     # 동/호수 및 메인 타이틀 정밀 보정
     if doc_data.get("dong_name"):

@@ -481,6 +481,88 @@ class TestDocumentParser(unittest.TestCase):
         self.assertEqual(merged["households"], "331세대 (총 1,572세대)")
         self.assertEqual(merged["building_use"], "공동주택")
 
+    def test_commercial_fusion_priority_matrix_and_formatting(self):
+        from document_parser import merge_crawled_and_document_data, format_commercial_location_dong_only
+        from naver_crawler import format_price_manwon
+        from commercial_ad_spec import DEFAULT_COMMERCIAL_SPEC_LEASE, get_commercial_spec_table_data
+
+        # 1. 상가 소재지: '동'까지만 정제 및 '일반상가'/중개사무소 오추출 차단
+        self.assertEqual(format_commercial_location_dong_only("부산광역시 사상구 괘법동 560-1, 1층"), "부산광역시 사상구 괘법동")
+        self.assertEqual(format_commercial_location_dong_only("부산시 사상구 덕포동 795 (사상중흥S-클래스)"), "부산시 사상구 덕포동")
+        self.assertEqual(format_commercial_location_dong_only("부산광역시 중구 중앙동4가 15-2"), "부산광역시 중구 중앙동4가")
+        self.assertEqual(format_commercial_location_dong_only("일반상가"), "")
+        self.assertEqual(format_commercial_location_dong_only("부산 사상구 사상로 212,보배공인중개사사무소"), "")
+
+        # 2. 거래가격 기본단위 '만원' 정규화
+        self.assertEqual(format_price_manwon("3,000/150 원"), "보증금 3,000만원 / 월세 150만원")
+        self.assertEqual(format_price_manwon("3000/150"), "보증금 3,000만원 / 월세 150만원")
+        self.assertEqual(format_price_manwon("5000"), "5,000만원")
+        self.assertEqual(format_price_manwon("3억 5,000 원"), "3억 5,000만원")
+
+        # 3. 동시 입력 우선순위 매트릭스 검증
+        crawled = {
+            "location": "부산광역시 사상구 감전동 100",
+            "area_exclusive": "57.0",
+            "area_supply": "68.5",
+            "parking": "총 2대",
+            "building_use": "제2종 근린생활시설",
+            "zone_region": "준공업지역",
+            "zone_district": "일반미관지구",
+            "structure": "조적조",
+            "approval_date": "1995년 01월 01일",
+            "price_text": "보증금 3,000만원 / 월세 150만원",
+            "trade_type": "월세",
+        }
+        doc = {
+            "location": "부산광역시 사상구 괘법동 560-1",
+            "area_exclusive": "320.0",
+            "area_supply": "410.0",
+            "parking": "총 12대",
+            "building_use": "제1종 근린생활시설",
+            "zone_region": "일반상업지역",
+            "zone_district": "방화지구, 지구단위계획구역",
+            "structure": "철근콘크리트구조",
+            "approval_date": "2018년 06월 15일",
+        }
+        fused = merge_crawled_and_document_data(crawled, doc)
+        # 면적 -> 매물번호 최우선
+        self.assertEqual(fused["area_exclusive"], "57.0")
+        self.assertEqual(fused["area_supply"], "68.5")
+        # 총주차대수 -> 건축물대장 최우선
+        self.assertEqual(fused["parking"], "총 12대")
+        # 건축물용도 -> 매물번호 최우선
+        self.assertEqual(fused["building_use"], "제2종 근린생활시설")
+        # 용도지구/용도지역 -> 토지이용계획원 최우선
+        self.assertEqual(fused["zone_region"], "일반상업지역")
+        self.assertEqual(fused["zone_district"], "방화지구, 지구단위계획구역")
+        # 주구조 -> 건축물대장 최우선
+        self.assertEqual(fused["structure"], "철근콘크리트구조")
+        # 사용승인일 -> 건축물대장 최우선
+        self.assertEqual(fused["approval_date"], "2018년 06월 15일")
+        # 권리금 -> 매물번호에 없으면 공란('')
+        self.assertEqual(fused["premium_fee"], "")
+
+        # 4. 건축물대장 미첨부 시 -> 매물번호 기준 그대로 유지
+        only_crawl = merge_crawled_and_document_data(crawled, {})
+        self.assertEqual(only_crawl["parking"], "총 2대")
+        self.assertEqual(only_crawl["structure"], "조적조")
+        self.assertEqual(only_crawl["zone_district"], "일반미관지구")
+        self.assertEqual(only_crawl["premium_fee"], "")
+
+        # 5. 건축물용도가 매물번호에 없으면 건축물대장으로 보완
+        fused_fallback = merge_crawled_and_document_data({"area_exclusive": "57.0", "building_use": ""}, doc)
+        self.assertEqual(fused_fallback["building_use"], "제1종 근린생활시설")
+
+        # 6. 상가 기본값: 현재/추천업종 & 권리금 공란
+        self.assertEqual(DEFAULT_COMMERCIAL_SPEC_LEASE["current_use"], "")
+        self.assertEqual(DEFAULT_COMMERCIAL_SPEC_LEASE["recommended_use"], "")
+        self.assertEqual(DEFAULT_COMMERCIAL_SPEC_LEASE["premium_fee"], "")
+        items = get_commercial_spec_table_data(DEFAULT_COMMERCIAL_SPEC_LEASE)
+        biz_item = [it for it in items if it["num"] == 12][0]
+        prem_item = [it for it in items if it["num"] == 8][0]
+        self.assertEqual(biz_item["val"], "")
+        self.assertEqual(prem_item["val"], "")
+
 
 if __name__ == "__main__":
     unittest.main()

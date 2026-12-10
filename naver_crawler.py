@@ -67,6 +67,56 @@ def format_korean_price(price_int: int) -> str:
         return f"{man:,}만 원"
 
 
+def format_price_manwon(raw_price: str, trade_type: str = "") -> str:
+    """
+    거래가격 문자열을 기본단위 '만원' 기준으로 깔끔하게 정규화합니다.
+    예:
+      '3,000/150 원' -> '보증금 3,000만원 / 월세 150만원'
+      '1억/150' -> '보증금 1억원 / 월세 150만원'
+      '3,000/150' -> '보증금 3,000만원 / 월세 150만원'
+      '5,000 원' -> '5,000만원'
+      '3억 5,000 원' -> '3억 5,000만원'
+      '15억' -> '15억 원'
+    """
+    if not raw_price:
+        return ""
+    s = str(raw_price).strip()
+    if not s:
+        return ""
+
+    def _fmt_part(part: str) -> str:
+        p = part.strip()
+        # 끝에 붙은 잘못된 ' 원' 제거 (예: '3,000 원' -> '3,000', '3억 5,000 원' -> '3억 5,000')
+        p = re.sub(r"\s*만\s*원$", "만원", p)
+        if p.endswith("만원") or p.endswith("억원") or p.endswith("억 원"):
+            return p
+        p_no_won = re.sub(r"\s*원$", "", p).strip()
+        if not p_no_won:
+            return p
+        # '15억'처럼 억으로 끝나면 '15억원' (또는 그대로)
+        if p_no_won.endswith("억"):
+            return f"{p_no_won}원"
+        # '3억 5,000' 또는 '5,000' 또는 '150'처럼 숫자로 끝나면 기본단위 '만원' 부여
+        if re.search(r"\d$", p_no_won):
+            # 콤마 없는 순수 숫자라면 천단위 콤마 보정
+            if re.fullmatch(r"\d+", p_no_won):
+                return f"{int(p_no_won):,}만원"
+            return f"{p_no_won}만원"
+        return p
+
+    # 이미 '보증금 ... / 월...' 형태인 경우 각 파트에 만원 단위 보정
+    if "/" in s:
+        left_raw, right_raw = s.split("/", 1)
+        left_clean = re.sub(r"^보증금\s*", "", left_raw.strip()).strip()
+        right_clean = re.sub(r"^(?:월세|월)\s*", "", right_raw.strip()).strip()
+        if left_clean and right_clean:
+            l_fmt = _fmt_part(left_clean)
+            r_fmt = _fmt_part(right_clean)
+            return f"보증금 {l_fmt} / 월세 {r_fmt}"
+
+    return _fmt_part(s)
+
+
 def format_thumb_price(price_text: str) -> str:
     """'6억 8,000 원' 형태를 썸네일용 '6억8천' 또는 '2억4천' 형태로 축약합니다."""
     if not price_text:
@@ -398,7 +448,7 @@ def parse_naver_clipboard_text(text: str) -> Dict[str, Any]:
         t_type = trade_match.group(1)
         raw_prc = trade_match.group(2).strip()
         res["trade_type"] = t_type
-        res["price_text"] = raw_prc + (" 원" if not raw_prc.endswith("원") and not raw_prc.endswith("만원") else "")
+        res["price_text"] = format_price_manwon(raw_prc, trade_type=t_type)
         res["thumb_trade_type"] = t_type
         res["thumb_price_text"] = format_thumb_price(res["price_text"])
 
@@ -823,19 +873,25 @@ def parse_naver_next_hydration(html: str) -> Dict[str, Any]:
         res['main_title'] = c_name
 
     # 2. 소재지 조합 (시/도 + 구/군 + 읍/면/동 + 지번 + (단지명 동명))
-    addr = complex_info.get('address', {})
-    city = addr.get('city', '')
-    div = addr.get('division', '')
-    sec = addr.get('sector', '')
-    jibun = addr.get('jibun', '') or key_info.get('address', {}).get('jibun', '')
-    
+    addr = complex_info.get('address', {}) or {}
+    key_addr = key_info.get('address', {}) or {}
+    basic_addr = basic_info.get('detailInfo', {}).get('articleDetailInfo', {}) or {}
+    city = addr.get('city', '') or key_addr.get('city', '')
+    div = addr.get('division', '') or key_addr.get('division', '')
+    sec = addr.get('sector', '') or key_addr.get('sector', '')
+    jibun = addr.get('jibun', '') or key_addr.get('jibun', '')
+    if not any([city, div, sec]) and basic_addr.get('exposureAddress'):
+        exp_a = str(basic_addr.get('exposureAddress', '')).strip()
+        if exp_a and not any(bw in exp_a for bw in ["공인중개사", "중개사무소"]):
+            res['location'] = exp_a
+
     addr_parts = [p for p in [city, div, sec, jibun] if p]
     if addr_parts:
         loc = ' '.join(addr_parts)
         b_full = res.get('main_title', '')
         if res.get('dong_name'):
             b_full = f"{b_full} {res['dong_name']}".strip()
-        if b_full:
+        if b_full and b_full not in ["상가", "일반상가", "근린상가", "상가건물", "점포", "사무실"]:
             loc = f"{loc} ({b_full})"
         res['location'] = loc
 
@@ -993,6 +1049,13 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                     if isinstance(p_data, dict):
                         p_data["article_no"] = str(p_data.get("article_no") or article_no)
                         p_data["item_no"] = str(p_data.get("item_no") or p_data["article_no"])
+                        # 프록시 응답의 거래가격('3,000/150 원' 등)을 기본단위 '만원'으로 자동 보정
+                        if p_data.get("price_text"):
+                            p_data["price_text"] = format_price_manwon(p_data["price_text"], p_data.get("trade_type", ""))
+                        # 프록시 응답의 소재지에 '일반상가'나 타 중개사무소 주소가 잘못 들어온 경우 제거
+                        p_loc = str(p_data.get("location") or "").strip()
+                        if p_loc in ["상가", "일반상가", "근린상가", "상가건물", "점포", "사무실"] or any(bw in p_loc for bw in ["공인중개사", "중개사무소"]):
+                            p_data["location"] = ""
                     # 아이비 프록시 응답의 영문 방향 코드(ES/WS/EN/WN 등) 한글 자동 보정
                     if p_data.get("direction"):
                         p_data["direction"] = normalize_direction_kr(p_data["direction"])
@@ -1131,11 +1194,13 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                 raw_dir = data_map["향"].replace("(거실 기준)", "").replace("거실 기준", "").replace("(주된 출입구 기준)", "").strip()
                 res_data["direction"] = f"{raw_dir} (거실 기준)" if raw_dir else data_map["향"]
 
-            # 1. 위치 / 소재지 (상가 소재지 및 단지명 정밀 추출)
-            for loc_k in ["소재지", "소재지 및 단지명", "소재지및단지명", "위치", "매물위치", "주소", "대지위치"]:
+            # 1. 위치 / 소재지 (상가 소재지 및 단지명 정밀 추출 · 타 중개사무소 주소 원천 배제)
+            for loc_k in ["소재지", "소재지 및 단지명", "소재지및단지명", "위치", "매물위치", "대지위치", "주소"]:
                 if loc_k in data_map and data_map[loc_k].strip():
                     loc_val = data_map[loc_k].strip()
                     loc_val = re.sub(r"도움말\s*보기|상세보기", "", loc_val).strip()
+                    if any(bw in loc_val for bw in ["공인중개사", "중개사무소", "부동산사무소"]) or loc_val in ["상가", "일반상가", "근린상가", "점포", "사무실"]:
+                        continue
                     m_tit = res_data.get("main_title", "")
                     is_apt_complex = bool(
                         res_data.get("dong_name") or 
@@ -1247,7 +1312,7 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
 
                         prc_m = re.search(r'"dealOrWarrantPrc"\s*:\s*"([^"]+)"', decoded)
                         if prc_m and not res_data.get("price_text"):
-                            res_data["price_text"] = prc_m.group(1) + " 원"
+                            res_data["price_text"] = format_price_manwon(prc_m.group(1), res_data.get("trade_type", ""))
 
                         # area1 / area2 추출: 실제 매물 정보가 있는 경우에만 추출 (단지 검색 필터의 supplySpace 오인 방지)
                         area1_m = re.search(r'"area1"\s*:\s*([\d.]+)', decoded)
@@ -1278,12 +1343,23 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                             if c_int > 0:
                                 res_data["maintenance_fee"] = f"월 {c_int // 10000}만 원" if c_int >= 10000 else f"월 {c_int:,}원"
 
-                        # JSON 내 소재지 (address / roadAddress / cortarAddress) - 객체/슬로건 배제
-                        addr_m = re.search(r'"(?:address|roadAddress|cortarAddress|jibunAddress)"\s*:\s*"([^"]+)"', decoded)
-                        if addr_m and not res_data.get("location"):
-                            cand_addr = addr_m.group(1).strip()
-                            if not cand_addr.startswith("{") and not any(bw in cand_addr for bw in ["legalDivisionNumber", "Npay", "확인해보세요"]):
-                                res_data["location"] = cand_addr
+                        # JSON 내 소재지 (exposureAddress / cortarAddress / jibunAddress 우선, 중개사무소 주소 배제)
+                        for addr_pat in (
+                            r'"(?:exposureAddress|cortarAddress|jibunAddress)"\s*:\s*"([^"]+)"',
+                            r'"(?:roadAddress|address)"\s*:\s*"([^"]+)"',
+                        ):
+                            if res_data.get("location"):
+                                break
+                            for addr_m in re.finditer(addr_pat, decoded):
+                                cand_addr = addr_m.group(1).strip()
+                                if (
+                                    cand_addr
+                                    and not cand_addr.startswith("{")
+                                    and cand_addr not in ["상가", "일반상가", "근린상가", "상가건물", "점포", "사무실"]
+                                    and not any(bw in cand_addr for bw in ["legalDivisionNumber", "Npay", "확인해보세요", "공인중개사", "중개사무소"])
+                                ):
+                                    res_data["location"] = cand_addr
+                                    break
 
                         # JSON 내 사용승인일
                         date_m = re.search(r'"(?:useApproveYmd|approvalDate|useApproveDate|completionDate|buildYear)"\s*:\s*"([^"]+)"', decoded)
@@ -1322,6 +1398,48 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                     if hv:
                         res_data[hk] = hv
 
+            # 소재지가 여전히 비어있는 상가/비주거 매물: 법정동코드(legalDivisionNumber)로 시·구·동 자동 복원
+            if not res_data.get("location"):
+                ldn_m = re.search(r'\\?"legalDivisionNumber\\?"\s*:\s*\\?"(\d{10})\\?"', html)
+                if ldn_m:
+                    _BJD_MAP = {
+                        "2653010100": "부산광역시 사상구 삼락동",
+                        "2653010200": "부산광역시 사상구 모라동",
+                        "2653010300": "부산광역시 사상구 덕포동",
+                        "2653010400": "부산광역시 사상구 괘법동",
+                        "2653010500": "부산광역시 사상구 감전동",
+                        "2653010600": "부산광역시 사상구 주례동",
+                        "2653010700": "부산광역시 사상구 학장동",
+                        "2653010800": "부산광역시 사상구 엄궁동",
+                        "2632010100": "부산광역시 북구 금곡동",
+                        "2632010200": "부산광역시 북구 화명동",
+                        "2632010300": "부산광역시 북구 만덕동",
+                        "2632010400": "부산광역시 북구 덕천동",
+                        "2632010500": "부산광역시 북구 구포동",
+                        "2623010100": "부산광역시 부산진구 양정동",
+                        "2623010200": "부산광역시 부산진구 전포동",
+                        "2623010300": "부산광역시 부산진구 부전동",
+                        "2623010400": "부산광역시 부산진구 범천동",
+                        "2623010500": "부산광역시 부산진구 범전동",
+                        "2623010600": "부산광역시 부산진구 연지동",
+                        "2623010700": "부산광역시 부산진구 초읍동",
+                        "2623010800": "부산광역시 부산진구 부암동",
+                        "2623010900": "부산광역시 부산진구 당감동",
+                        "2623011000": "부산광역시 부산진구 가야동",
+                        "2623011100": "부산광역시 부산진구 개금동",
+                        "2638010100": "부산광역시 사하구 괴정동",
+                        "2638010200": "부산광역시 사하구 당리동",
+                        "2638010300": "부산광역시 사하구 하단동",
+                        "2638010400": "부산광역시 사하구 신평동",
+                        "2638010500": "부산광역시 사하구 장림동",
+                        "2638010600": "부산광역시 사하구 다대동",
+                        "2638010700": "부산광역시 사하구 구평동",
+                        "2638010800": "부산광역시 사하구 감천동",
+                    }
+                    bjd_loc = _BJD_MAP.get(ldn_m.group(1))
+                    if bjd_loc:
+                        res_data["location"] = bjd_loc
+
     except Exception as e:
         error_reasons.append(f"웹 상세 조회: {e}")
 
@@ -1343,7 +1461,10 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                 if article.get("floorInfo"):
                     res_data["floor_info"] = article.get("floorInfo")
                 if article.get("dealOrWarrantPrc"):
-                    res_data["price_text"] = article.get("dealOrWarrantPrc") + " 원"
+                    w_prc = str(article.get("dealOrWarrantPrc")).strip()
+                    r_prc = str(article.get("rentPrc") or "").strip()
+                    raw_comb = f"{w_prc}/{r_prc}" if r_prc and "/" not in w_prc else w_prc
+                    res_data["price_text"] = format_price_manwon(raw_comb, article.get("tradeTypeName", ""))
                 if article.get("tradeTypeName"):
                     res_data["trade_type"] = article.get("tradeTypeName")
                 if article.get("area1"):
@@ -1477,12 +1598,13 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
         elif fl_info:
             res_data["sub_title"] = fl_info
 
-        # 소재지가 아직 없는 경우에만 단지명/동이름으로 구성 (단, 일반 단어 "상가"는 주소로 오용 방지)
+        # 소재지가 아직 없는 경우에만 단지명/동이름으로 구성 (단, 일반 단어 "상가"/"일반상가"는 주소로 오용 방지)
         if m_title and not res_data.get("location"):
-            if m_title not in ["상가", "근린상가", "상가건물", "점포", "사무실"]:
+            if m_title not in ["상가", "일반상가", "근린상가", "상가건물", "점포", "사무실"]:
                 res_data["location"] = f"{m_title} {d_name}".strip()
 
         if res_data.get("price_text"):
+            res_data["price_text"] = format_price_manwon(res_data["price_text"], res_data.get("trade_type", ""))
             res_data["thumb_trade_type"] = res_data.get("trade_type", "매매")
             res_data["thumb_price_text"] = format_thumb_price(res_data["price_text"])
 
