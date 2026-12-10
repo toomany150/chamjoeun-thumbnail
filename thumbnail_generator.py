@@ -1457,13 +1457,13 @@ def render_a4_window_poster(
     if spec_lines and len(spec_lines) > 3 and spec_lines[3] and str(spec_lines[3]).strip():
         raw_move_in = str(spec_lines[3]).strip()
     else:
-        raw_move_in = "즉시입주 협의가능" if not is_commercial else "성업중 · 즉시입점"
+        raw_move_in = "즉시입주" if not is_commercial else "성업중 · 즉시입점"
 
     clean_mi = raw_move_in.replace("입주가능시기", "").replace("입주시기", "").replace("입주가능일", "").replace(":", "").strip()
     if clean_mi:
         move_in_txt = f"입주가능시기 : {clean_mi}"
     else:
-        move_in_txt = "입주가능시기 : 즉시입주 협의"
+        move_in_txt = "입주가능시기 : 즉시입주"
 
     mi_size = 92
     font_move_in = get_font("NanumGothicBold.ttf", mi_size)
@@ -1601,7 +1601,7 @@ def render_a4_window_poster(
             "25층 / 36층 (로얄층)",
             "공급 111.42㎡ / 전용 79.85㎡",
             "방 3 / 욕실 2개",
-            "즉시입주 협의가능",
+            "즉시입주",
             "남동향 (거실 기준)"
         ]
 

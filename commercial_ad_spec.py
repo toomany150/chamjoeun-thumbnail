@@ -53,7 +53,7 @@ DEFAULT_COMMERCIAL_SPEC_LEASE = {
     "price_text": "보증금 3,000만원 / 월세 180만원",
     "premium_fee": "",
     "direction": "남서향 (주된 출입구 기준)",
-    "move_in_date": "즉시입점 협의가능",
+    "move_in_date": "즉시입점",
     "parking": "총 20대 (점포 무료주차 1대 / 고객 유료 주차타워 완비)",
     "current_use": "",
     "recommended_use": "",
@@ -212,7 +212,7 @@ def get_commercial_spec_table_data(data: dict) -> list[dict]:
 
     items.extend([
         {"num": 9, "name": "방향 (출입구 기준)", "val": data.get("direction", "남향 (주된 출입구 기준)"), "guide": "[법정 필수] 비주거용 건축물이므로 '주된 출입구 기준' 명시 필수"},
-        {"num": 10, "name": "입점(입주)가능일", "val": data.get("move_in_date", "즉시입점 협의가능"), "guide": "[법정 필수] 즉시입점 또는 구체적 입점 협의일 명시"},
+        {"num": 10, "name": "입점(입주)가능일", "val": data.get("move_in_date", "즉시입점"), "guide": "[법정 필수] 즉시입점 또는 구체적 입점 협의일 명시"},
         {"num": 11, "name": "총주차대수", "val": data.get("parking", ""), "guide": "[법정 필수] 건축물대장상 총 주차대수 명시"},
         {"num": 12, "name": "현재 / 추천 업종", "val": biz_val, "guide": "[상가 실무] 미입력 시 공란"},
         {"num": 13, "name": "건축물 용도", "val": data.get("building_use", ""), "guide": "[법정 필수] 매물번호 기준 우선, 없을 시 건축물대장 법정 주용도"},

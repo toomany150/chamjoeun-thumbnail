@@ -522,7 +522,7 @@ def parse_naver_clipboard_text(text: str) -> Dict[str, Any]:
     # 8. 입주가능일
     mov_match = re.search(r"입주가능일\s*[:|]?\s*([^|\n\r]+)", text)
     if mov_match:
-        res["move_in_date"] = mov_match.group(1).strip()
+        res["move_in_date"] = normalize_move_in_date(mov_match.group(1).strip())
 
     # 상가 여부 감지
     is_comm = any(kw in text for kw in ["상가", "근린생활", "권리금", "무권리", "추천업종", "현재업종", "현재상태", "점포", "사무실"])
@@ -826,6 +826,20 @@ _LEGACY_PROXY_ENTRANCE_FIX = {'복도식': '계단식', '복합식': '복도식'
 HEAT_MAP = {'HT001': '개별난방', 'HT002': '지역난방', 'HT003': '중앙난방'}
 
 
+def normalize_move_in_date(raw_val: Any) -> str:
+    """'즉시입주 협의 가능' / '즉시입주 (협의가능)' 같은 중복 표현을 깔끔하게 '즉시입주'(또는 '즉시입점')로 정리합니다."""
+    if not raw_val:
+        return ""
+    s = str(raw_val).strip()
+    if not s:
+        return ""
+    if re.search(r"즉시\s*입점", s):
+        return "즉시입점"
+    if re.search(r"즉시\s*입주", s):
+        return "즉시입주"
+    return s
+
+
 def normalize_direction_kr(raw_dir: str) -> str:
     """네이버 방향 영문 코드(ES, WS, EN, WN, SE, SW, NE, NW, EE, WW, SS, NN 등)를 한글 방향(남동향 등)으로 완벽 변환합니다."""
     if not raw_dir:
@@ -1058,9 +1072,9 @@ def parse_naver_next_hydration(html: str) -> Dict[str, Any]:
             m_str = f"{clean_d[:4]}년 {clean_d[4:6]}월 {clean_d[6:]}일"
         else:
             m_str = str(m_date)
-        if (m_neg == 'Y' or m_neg is True) and '협의' not in m_str:
+        if (m_neg == 'Y' or m_neg is True) and '협의' not in m_str and '즉시' not in m_str:
             m_str += " (협의가능)"
-        res['move_in_date'] = m_str
+        res['move_in_date'] = normalize_move_in_date(m_str)
 
     # 10. 건물용도 및 특징 (상가 buildingUse 우선 지원, 비어있을 때 '공동주택' 강제 주입 금지!)
     detail_article = basic_info.get('detailInfo', {}).get('articleDetailInfo', {})
@@ -1234,7 +1248,7 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                                     if ck and ck not in enr_map:
                                         enr_map[ck] = cv
                                 if not p_data.get("move_in_date") and enr_map.get("입주가능일"):
-                                    p_data["move_in_date"] = enr_map["입주가능일"]
+                                    p_data["move_in_date"] = normalize_move_in_date(enr_map["입주가능일"])
                                 if not p_data.get("restroom") and (enr_map.get("화장실 수") or enr_map.get("화장실")):
                                     p_data["restroom"] = enr_map.get("화장실 수") or enr_map.get("화장실")
                                 if not p_data.get("building_use") and enr_map.get("건축물용도"):
@@ -1256,7 +1270,11 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                         except Exception:
                             pass
 
-                    # 아이비 프록시 응답의 영문 방향 코드(ES/WS/EN/WN 등) 한글 자동 보정
+                    # 아이비 프록시 응답의 영문 방향 코드(ES/WS/EN/WN 등) 및 입주가능일 자동 보정
+                    if p_data.get("move_in_date"):
+                        p_data["move_in_date"] = normalize_move_in_date(p_data["move_in_date"])
+                    if p_data.get("spec_line4"):
+                        p_data["spec_line4"] = normalize_move_in_date(p_data["spec_line4"])
                     if p_data.get("direction"):
                         p_data["direction"] = normalize_direction_kr(p_data["direction"])
                     if p_data.get("spec_line5"):
@@ -1477,7 +1495,7 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
 
             # 입주가능일
             if "입주가능일" in data_map:
-                res_data["move_in_date"] = data_map["입주가능일"]
+                res_data["move_in_date"] = normalize_move_in_date(data_map["입주가능일"])
 
             # 현관구조 및 난방
             if "현관구조" in data_map:

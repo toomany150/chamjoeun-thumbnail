@@ -111,7 +111,7 @@ for _mod in (thumbnail_generator, property_ad_spec, commercial_ad_spec, document
             _needs_reload = (_prev_mt is not None and _prev_mt != _mt)
             if _prev_mt is None:
                 if (_mod is document_parser and not hasattr(_mod, "format_location_dong_only")) or \
-                   (_mod is naver_crawler and not hasattr(_mod, "_CRAWLER_PATCH_V2")) or \
+                   (_mod is naver_crawler and not hasattr(_mod, "normalize_move_in_date")) or \
                    (_mod is property_ad_spec and _mod.DEFAULT_SPEC.get("include_office_info") is not False) or \
                    (_mod is commercial_ad_spec and (_mod.DEFAULT_COMMERCIAL_SPEC_LEASE.get("current_use") != "" or _mod.DEFAULT_COMMERCIAL_SPEC_LEASE.get("include_office_info") is not False)):
                     _needs_reload = True
@@ -191,7 +191,8 @@ from naver_crawler import (
     format_thumb_price,
     format_price_manwon,
     extract_maintenance_fee_and_detail,
-    normalize_direction_kr
+    normalize_direction_kr,
+    normalize_move_in_date
 )
 try:
     from storage_manager import (
@@ -1932,7 +1933,7 @@ if "spec_line2" not in st.session_state:
 if "spec_line3" not in st.session_state:
     st.session_state.spec_line3 = "아파트 매매·전세·월세"
 if "spec_line4" not in st.session_state:
-    st.session_state.spec_line4 = "즉시입주 협의가능"
+    st.session_state.spec_line4 = "즉시입주"
 if "spec_line5" not in st.session_state:
     st.session_state.spec_line5 = "남동향 (거실 기준)"
 if "thumb_show_footer" not in st.session_state:
@@ -1977,7 +1978,7 @@ def apply_preset(p_type):
         st.session_state.spec_line1 = "105동 / 25층(로얄층)"
         st.session_state.spec_line2 = "공급 111.42㎡ / 전용 79.85㎡"
         st.session_state.spec_line3 = "아파트 매매·전세·월세"
-        st.session_state.spec_line4 = "즉시입주 협의가능"
+        st.session_state.spec_line4 = "즉시입주"
         st.session_state.spec_line5 = "남동향 (거실 기준)"
         
         # 2단계 점검표도 함께 동기화
@@ -1993,7 +1994,7 @@ def apply_preset(p_type):
         st.session_state.ad_direction = "남동향 (거실 기준)"
         st.session_state.ad_entrance_type = "계단식"
         st.session_state.ad_heating = "개별난방 / 도시가스"
-        st.session_state.ad_move_in_date = "즉시입주 협의가능"
+        st.session_state.ad_move_in_date = "즉시입주"
         st.session_state.ad_parking = "총 1,685대 (세대당 1.07대)"
         st.session_state.ad_households = "331세대 (총 1,572세대)"
         st.session_state.ad_building_use = "공동주택 (아파트)"
@@ -2129,7 +2130,7 @@ if "house_spec2" not in st.session_state:
 if "house_spec3" not in st.session_state:
     st.session_state.house_spec3 = "방 4개 / 욕실 2개"
 if "house_spec4" not in st.session_state:
-    st.session_state.house_spec4 = "즉시입주 협의가능"
+    st.session_state.house_spec4 = "즉시입주"
 if "house_spec5" not in st.session_state:
     st.session_state.house_spec5 = "정남향 (일조권 풍부)"
 if "house_show_footer" not in st.session_state:
@@ -2161,7 +2162,7 @@ if "factory_spec2" not in st.session_state:
 if "factory_spec3" not in st.session_state:
     st.session_state.factory_spec3 = "동력 150kW / 호이스트 5T"
 if "factory_spec4" not in st.session_state:
-    st.session_state.factory_spec4 = "즉시입주 협의가능"
+    st.session_state.factory_spec4 = "즉시입주"
 if "factory_spec5" not in st.session_state:
     st.session_state.factory_spec5 = "마당 넓음 · 주차 8대 가능"
 if "factory_show_footer" not in st.session_state:
@@ -2338,7 +2339,7 @@ def clear_property_specs():
     safe_set_session_state("spec_line1", "")
     safe_set_session_state("spec_line2", "")
     safe_set_session_state("spec_line3", "")
-    safe_set_session_state("spec_line4", "즉시입주 협의가능")
+    safe_set_session_state("spec_line4", "즉시입주")
     safe_set_session_state("spec_line5", "")
 
 def _sync_item_no_widgets(prop_type: str, new_no: str):
@@ -2632,7 +2633,7 @@ def apply_crawled_or_doc_data(data: dict, clean_previous: bool = True):
     if data.get("direction"): safe_set_session_state("ad_direction", normalize_direction_kr(str(data["direction"])))
     if data.get("entrance_type"): safe_set_session_state("ad_entrance_type", str(data["entrance_type"]))
     if data.get("heating"): safe_set_session_state("ad_heating", str(data["heating"]))
-    if data.get("move_in_date"): safe_set_session_state("ad_move_in_date", str(data["move_in_date"]))
+    if data.get("move_in_date"): safe_set_session_state("ad_move_in_date", normalize_move_in_date(str(data["move_in_date"])))
     if data.get("maintenance_fee"): safe_set_session_state("ad_maintenance_fee", str(data["maintenance_fee"]))
     if data.get("maintenance_detail"):
         safe_set_session_state("ad_maintenance_detail", str(data["maintenance_detail"]))
@@ -2828,7 +2829,7 @@ def apply_commercial_crawled_or_doc_data(data: dict, clean_previous: bool = True
             d_val = re.sub(r"\s*\(.*?\)", "", d_val).strip() + " (주된 출입구 기준)"
         safe_set_session_state("comm_ad_direction", d_val)
     if data.get("move_in_date"):
-        safe_set_session_state("comm_ad_move_in_date", str(data["move_in_date"]))
+        safe_set_session_state("comm_ad_move_in_date", normalize_move_in_date(str(data["move_in_date"])))
 
     # 05. 관리비 & 세부내역
     if data.get("maintenance_fee"):
@@ -2935,8 +2936,9 @@ def apply_house_crawled_or_doc_data(data: dict, clean_previous: bool = True):
     if data.get("heating"):
         safe_set_session_state("house_ad_heating", str(data["heating"]))
     if data.get("move_in_date"):
-        safe_set_session_state("house_ad_move_in_date", str(data["move_in_date"]))
-        safe_set_session_state("house_spec4", str(data["move_in_date"]))
+        mv_h = normalize_move_in_date(str(data["move_in_date"]))
+        safe_set_session_state("house_ad_move_in_date", mv_h)
+        safe_set_session_state("house_spec4", mv_h)
     if data.get("building_use"):
         safe_set_session_state("house_ad_building_use", str(data["building_use"]))
     if data.get("structure"):
@@ -2985,8 +2987,9 @@ def apply_factory_crawled_or_doc_data(data: dict, clean_previous: bool = True):
     if data.get("parking"):
         safe_set_session_state("factory_ad_parking", str(data["parking"]))
     if data.get("move_in_date"):
-        safe_set_session_state("factory_ad_move_in_date", str(data["move_in_date"]))
-        safe_set_session_state("factory_spec5", str(data["move_in_date"]))
+        mv_f = normalize_move_in_date(str(data["move_in_date"]))
+        safe_set_session_state("factory_ad_move_in_date", mv_f)
+        safe_set_session_state("factory_spec5", mv_f)
     if data.get("approval_date"):
         safe_set_session_state("factory_ad_approval_date", str(data["approval_date"]))
     if data.get("direction"):
@@ -3285,7 +3288,7 @@ if "house_ad_price_text" not in st.session_state: st.session_state.house_ad_pric
 if "house_ad_direction" not in st.session_state: st.session_state.house_ad_direction = "남향 (거실 기준)"
 if "house_ad_parking" not in st.session_state: st.session_state.house_ad_parking = "총 1대 가능 (마당/자주식)"
 if "house_ad_heating" not in st.session_state: st.session_state.house_ad_heating = "개별난방 / 도시가스"
-if "house_ad_move_in_date" not in st.session_state: st.session_state.house_ad_move_in_date = "즉시입주 협의가능"
+if "house_ad_move_in_date" not in st.session_state: st.session_state.house_ad_move_in_date = "즉시입주"
 if "house_ad_building_use" not in st.session_state: st.session_state.house_ad_building_use = "단독주택"
 if "house_ad_structure" not in st.session_state: st.session_state.house_ad_structure = "벽돌구조 / 연와조"
 if "house_ad_approval_date" not in st.session_state: st.session_state.house_ad_approval_date = "1998년 05월 12일"
@@ -3310,7 +3313,7 @@ if "factory_ad_trade_type" not in st.session_state: st.session_state.factory_ad_
 if "factory_ad_price_text" not in st.session_state: st.session_state.factory_ad_price_text = "18억 5,000만 원"
 if "factory_ad_maintenance_fee" not in st.session_state: st.session_state.factory_ad_maintenance_fee = "자체관리"
 if "factory_ad_parking" not in st.session_state: st.session_state.factory_ad_parking = "옥외 마당 5대 이상"
-if "factory_ad_move_in_date" not in st.session_state: st.session_state.factory_ad_move_in_date = "즉시입주 협의가능"
+if "factory_ad_move_in_date" not in st.session_state: st.session_state.factory_ad_move_in_date = "즉시입주"
 if "factory_ad_approval_date" not in st.session_state: st.session_state.factory_ad_approval_date = "2015년 10월 20일"
 if "factory_ad_direction" not in st.session_state: st.session_state.factory_ad_direction = "남향 (주출입구 기준)"
 if "factory_ad_include_office" not in st.session_state: st.session_state.factory_ad_include_office = False
@@ -3517,7 +3520,7 @@ def render_tab_house_thumb():
                 st.session_state.house_spec1 = "지상 2층 / 단독주택"
                 st.session_state.house_spec2 = "대지 192㎡ / 연면적 145㎡"
                 st.session_state.house_spec3 = "방 4개 / 욕실 2개 (마당有)"
-                st.session_state.house_spec4 = "즉시입주 협의가능"
+                st.session_state.house_spec4 = "즉시입주"
                 st.session_state.house_spec5 = "정남향 / 주차 1대 가능"
                 # 점검표도 동기화
                 st.session_state.house_ad_location = "부산광역시 사상구 덕포동"
@@ -3529,7 +3532,7 @@ def render_tab_house_thumb():
                 st.session_state.house_ad_room_bath = "방 4 / 욕실 2개"
                 st.session_state.house_ad_direction = "남향 (거실 기준)"
                 st.session_state.house_ad_parking = "총 1대 (마당/자주식)"
-                st.session_state.house_ad_move_in_date = "즉시입주 협의가능"
+                st.session_state.house_ad_move_in_date = "즉시입주"
                 st.rerun()
         with col_hpr2:
             if st.button("⚡ 모라동 올리모델링 주택 (매매)", use_container_width=True, key="btn_preset_house_2"):
@@ -3542,7 +3545,7 @@ def render_tab_house_thumb():
                 st.session_state.house_spec1 = "지상 2층 단독주택"
                 st.session_state.house_spec2 = "대지 132㎡ / 연면적 98㎡"
                 st.session_state.house_spec3 = "방 3개 / 욕실 2개"
-                st.session_state.house_spec4 = "즉시입주 협의가능"
+                st.session_state.house_spec4 = "즉시입주"
                 st.session_state.house_spec5 = "남동향 / 일조권 우수"
                 # 점검표도 동기화
                 st.session_state.house_ad_location = "부산광역시 사상구 모라동"
@@ -3554,7 +3557,7 @@ def render_tab_house_thumb():
                 st.session_state.house_ad_room_bath = "방 3 / 욕실 2개"
                 st.session_state.house_ad_direction = "남동향 (거실 기준)"
                 st.session_state.house_ad_parking = "인근 거주자 우선 주차"
-                st.session_state.house_ad_move_in_date = "즉시입주 협의가능"
+                st.session_state.house_ad_move_in_date = "즉시입주"
                 st.rerun()
         with col_hpr3:
             st.caption("👈 버튼을 누르면 추천 주택 예시가 즉시 채워집니다.")
@@ -3904,7 +3907,7 @@ def render_tab_factory_thumb():
                 st.session_state.factory_ad_power = "150kW 수전설비"
                 st.session_state.factory_ad_road = "8m 포장도로 (츄레라 진입 원활)"
                 st.session_state.factory_ad_parking = "옥외 마당 5대 이상"
-                st.session_state.factory_ad_move_in_date = "즉시입주 협의가능"
+                st.session_state.factory_ad_move_in_date = "즉시입주"
                 st.rerun()
         with col_fpr2:
             if st.button("⚡ 강서 대저동 신축 창고 (임대)", use_container_width=True, key="btn_preset_factory_2"):
@@ -4587,7 +4590,7 @@ def render_tab_comm_poster():
             comm_spec1,
             st.session_state.get("comm_lease_spec2", "추천 : 카페 · 음식점 · 판매점"),
             st.session_state.get("comm_lease_pin_bubble", "목 좋은 자리!"),
-            "즉시입점 협의가능",
+            "즉시입점",
             "도로변 가시성 우수"
         ]
     else:
@@ -5446,7 +5449,7 @@ def render_tab_apt_ad():
             st.session_state.ad_price_text = ""
             st.session_state.ad_deposit_sub = "- / -"
             st.session_state.ad_direction = ""
-            st.session_state.ad_move_in_date = "즉시입주 협의가능"
+            st.session_state.ad_move_in_date = "즉시입주"
             st.session_state.ad_parking = ""
             st.session_state.ad_households = ""
             st.session_state.ad_building_use = "공동주택 (아파트)"
@@ -6460,7 +6463,7 @@ def render_tab_comm_ad():
                 <span class="spec-badge badge-red">법정 필수</span>
             </div>
             """, unsafe_allow_html=True)
-            st.text_input("입점가능일", key="comm_ad_move_in_date", placeholder="예: 즉시입점 협의가능")
+            st.text_input("입점가능일", key="comm_ad_move_in_date", placeholder="예: 즉시입점")
         with cmv2:
             st.markdown("""
             <div style="display:flex; justify-content:space-between; align-items:center;">
