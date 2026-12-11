@@ -122,6 +122,24 @@ class TestStorageManager(unittest.TestCase):
         thumb_out = zf.read("썸네일.jpg")
         self.assertTrue(thumb_out.startswith(b"\xff\xd8\xff"))
 
+        # 캐시가 비어 있어도 dict 스냅샷의 최신 comm_ad_* 입력값이 중개대상물정보.html에 정확히 반영되어야 함
+        comm_snapshot = {
+            "comm_item_no": "HB114",
+            "comm_ad_mode": "🔑 상가 임대차 (월세)",
+            "comm_ad_location": "부산광역시 사상구 덕포동",
+            "comm_ad_floor_info": "1층 / 4층",
+            "comm_ad_price_text": "보증금 2,000만원 / 월세 120만원",
+            "_bundle_thumb_bytes_comm": (png_buf.getvalue(), "thumb.png"),
+            "_bundle_poster_bytes_comm": (b"NEW_POSTER_BYTES", "poster.png"),
+        }
+        c_zip, c_fn, _ = sm.build_3in1_bundle_zip("comm", comm_snapshot, "HB114")
+        c_zf = zipfile.ZipFile(io.BytesIO(c_zip))
+        c_html = c_zf.read("중개대상물정보.html").decode("utf-8").replace("\u2060", "")
+        self.assertIn("부산광역시 사상구 덕포동", c_html)
+        self.assertIn("1층 / 4층", c_html)
+        self.assertIn("2,000만원", c_html)
+        self.assertEqual(c_zf.read("창문부착용.png"), b"NEW_POSTER_BYTES")
+
     def test_ivy_proxy_storage_end_to_end(self):
         import shutil
         import threading

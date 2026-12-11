@@ -147,6 +147,7 @@ for _mod in (thumbnail_generator, property_ad_spec, commercial_ad_spec, document
                 if (_mod is document_parser and not hasattr(_mod, "format_location_dong_only")) or \
                    (_mod is naver_crawler and not hasattr(_mod, "extract_facility_info_from_crawl")) or \
                    (_mod is property_ad_spec and _mod.DEFAULT_SPEC.get("include_office_info") is not False) or \
+                   (_mod is storage_manager and not getattr(_mod, "_BUNDLE_SNAPSHOT_FIX_V2", False)) or \
                    (_mod is commercial_ad_spec and (_mod.DEFAULT_COMMERCIAL_SPEC_LEASE.get("current_use") != "" or _mod.DEFAULT_COMMERCIAL_SPEC_LEASE.get("include_office_info") is not False or _mod.DEFAULT_COMMERCIAL_SPEC_LEASE.get("facility_info") != "")):
                     _needs_reload = True
             if _needs_reload:
@@ -2356,8 +2357,20 @@ def queue_state_update(action_type: str, data: dict = None, preset: str = None, 
         st.session_state["_restore_tab_target"] = {"main": "중개대상물표시", "sub": "아파트"}
     st.rerun()
 
+def _invalidate_bundle_cache(prop_type: str):
+    """신규 매물 불러오기/초기화 시 이전 매물의 3종 ZIP 캐시가 새 매물에 섞여 다운로드되지 않도록 즉시 비웁니다."""
+    for _bk in (
+        f"_bundle_thumb_bytes_{prop_type}",
+        f"_bundle_poster_bytes_{prop_type}",
+        f"_bundle_html_bytes_{prop_type}",
+        f"_bundle_card_bytes_{prop_type}",
+    ):
+        st.session_state.pop(_bk, None)
+
+
 def clear_property_specs():
     """중개사무소 정보(참좋은공인중개사 신제환 대표)는 100% 안전하게 유지하고, 매물 정보만 깨끗하게 초기화합니다."""
+    _invalidate_bundle_cache("apt")
     for k, v in BLANK_SPEC.items():
         if k in OFFICE_SPEC:
             continue # 신제환 소장님 고유 중개사무소 정보는 유지
@@ -2621,6 +2634,7 @@ def apply_crawled_or_doc_data(data: dict, clean_previous: bool = True):
     """크롤링 데이터 또는 공적서류 분석 데이터를 16대 점검항목 및 썸네일 세션에 일괄 주입합니다."""
     if not data:
         return
+    _invalidate_bundle_cache("apt")
 
     # 신규 매물 등록 시 이전 매물 잔여 데이터(이전 매물 가격, 관리비, 준공일 등)가 섞이지 않도록 초기화
     # 단, 단편적인 정보(예: 관리비만 복사 등)일 때는 기존에 입력된 귀한 정보가 지워지지 않도록 보호
@@ -2778,6 +2792,7 @@ def apply_commercial_crawled_or_doc_data(data: dict, clean_previous: bool = True
     """크롤링 데이터 또는 공적서류 분석 데이터를 상가 18대 점검항목 및 상가 썸네일 세션에 일괄 주입합니다."""
     if not data:
         return
+    _invalidate_bundle_cache("comm")
 
     has_major = any(data.get(k) for k in ["price_text", "location", "area_exclusive", "floor_info", "building_use", "structure", "zone_region", "zone_district"])
     _COMM_SAMPLE_CLEAR_KEYS = [
@@ -2952,6 +2967,7 @@ def apply_house_crawled_or_doc_data(data: dict, clean_previous: bool = True):
     """크롤링 + 공적서류 융합 데이터를 주택 점검표 및 주택 썸네일에 일괄 주입합니다."""
     if not data:
         return
+    _invalidate_bundle_cache("house")
     h_no = str(data.get("article_no") or data.get("atclNo") or "").strip()
     if h_no:
         safe_set_session_state("_last_crawled_article_no_house", h_no)
@@ -3007,6 +3023,7 @@ def apply_factory_crawled_or_doc_data(data: dict, clean_previous: bool = True):
     """크롤링 + 공적서류 융합 데이터를 공장/창고 점검표 및 공장 썸네일에 일괄 주입합니다."""
     if not data:
         return
+    _invalidate_bundle_cache("factory")
     f_no = str(data.get("article_no") or data.get("atclNo") or "").strip()
     if f_no:
         safe_set_session_state("_last_crawled_article_no_factory", f_no)
@@ -3064,8 +3081,9 @@ if "_pending_state_action" in st.session_state and st.session_state["_pending_st
     elif act_type == "apply_factory":
         apply_factory_crawled_or_doc_data(pending_act["data"], clean_previous=pending_act.get("clean_previous", True))
     elif act_type == "restore_listing":
-        restore_listing_to_session(pending_act["data"], safe_set_session_state)
         r_data = pending_act.get("data") or {}
+        _invalidate_bundle_cache(r_data.get("prop_type", "apt"))
+        restore_listing_to_session(pending_act["data"], safe_set_session_state)
         r_no = str(r_data.get("item_no") or "").strip()
         if r_no:
             _sync_item_no_widgets(r_data.get("prop_type", "apt"), r_no)
@@ -6076,6 +6094,7 @@ def render_tab_comm_ad():
             ]
             for k in empty_keys:
                 st.session_state[f"comm_ad_{k}"] = ""
+            _invalidate_bundle_cache("comm")
             st.info("입력칸이 초기화되었습니다.")
             st.rerun()
 

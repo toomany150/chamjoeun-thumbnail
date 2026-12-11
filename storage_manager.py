@@ -22,6 +22,8 @@ import zipfile
 import datetime
 from typing import Dict, Any, List, Tuple, Optional
 
+_BUNDLE_SNAPSHOT_FIX_V2 = True
+
 try:
     import requests
 except ImportError:
@@ -1044,19 +1046,25 @@ def build_3in1_bundle_zip(prop_type: str, session_state: Any, item_no: str = Non
         try:
             from thumbnail_generator import render_thumbnail, render_commercial_lease_thumbnail, render_commercial_sale_thumbnail
             if prop_type == "comm":
-                is_sale = session_state.get("comm_thumb_mode", "임차") == "매매"
+                is_sale = "매매" in str(session_state.get("comm_thumb_mode", ""))
                 if is_sale:
                     img = render_commercial_sale_thumbnail(
                         top_left_badge=session_state.get("comm_sale_top_left", "추천 상가"),
+                        top_right_badge=session_state.get("comm_sale_top_right", ""),
+                        main_highlight=session_state.get("comm_sale_main_hl", ""),
                         main_sub_title=session_state.get("comm_sale_main_sub", "특급 상권"),
-                        price_spec_badge=session_state.get("comm_sale_price_spec", "매매 10억 / 수익률 5%")
+                        price_spec_badge=session_state.get("comm_sale_price_spec", ""),
+                        item_no=str(session_state.get("comm_item_no", "") or "").strip(),
                     )
                 else:
                     img = render_commercial_lease_thumbnail(
+                        top_badge=session_state.get("comm_lease_top_badge", ""),
+                        copy_top=session_state.get("comm_lease_cp_top", ""),
                         main_title=session_state.get("comm_lease_main_title", "상가 임대"),
-                        top_badge=session_state.get("comm_lease_top_badge", "권리금 무"),
-                        spec1=session_state.get("comm_lease_spec1", "1층 30평"),
-                        spec2=session_state.get("comm_lease_spec2", "보 3천 / 월 150")
+                        copy_bottom=session_state.get("comm_lease_cp_bot", ""),
+                        spec1=session_state.get("comm_lease_spec1", ""),
+                        spec2=session_state.get("comm_lease_spec2", ""),
+                        item_no=str(session_state.get("comm_item_no", "") or "").strip(),
                     )
             elif prop_type == "house":
                 img = render_thumbnail(
@@ -1116,18 +1124,61 @@ def build_3in1_bundle_zip(prop_type: str, session_state: Any, item_no: str = Non
         except Exception:
             poster_bytes = b""
 
-    # 3. 완성된 표(.html) 통합 파일 바이트 수집 (첫번째 첨부파일)
+    # 3. 완성된 표(.html) 통합 파일 바이트 수집 (최신 세션 입력값 우선, 없으면 캐시 사용)
     html_bytes = None
     if session_state.get(f"_bundle_html_bytes_{prop_type}"):
         html_bytes = session_state[f"_bundle_html_bytes_{prop_type}"][0]
     else:
         try:
-            from property_ad_spec import generate_blog_html_table, generate_standalone_blog_html_file, DEFAULT_SPEC
+            from property_ad_spec import (
+                generate_blog_html_table,
+                get_house_spec_table_data,
+                get_factory_spec_table_data,
+                generate_standalone_blog_html_file,
+                DEFAULT_SPEC,
+            )
             from commercial_ad_spec import generate_commercial_blog_html_table, DEFAULT_COMMERCIAL_SPEC_LEASE
             if prop_type == "comm":
-                t_html = generate_commercial_blog_html_table(session_state.get("current_comm_spec_data", DEFAULT_COMMERCIAL_SPEC_LEASE))
+                is_sale_ad = "매매" in str(session_state.get("comm_ad_mode", ""))
+                live_comm = {
+                    k: session_state.get(f"comm_ad_{k}", v)
+                    for k, v in DEFAULT_COMMERCIAL_SPEC_LEASE.items()
+                }
+                live_comm["comm_mode"] = "sale" if is_sale_ad else "lease"
+                for extra_k in ("deposit_rent_summary", "loan_amount", "actual_investment", "yield_rate"):
+                    if f"comm_ad_{extra_k}" in session_state:
+                        live_comm[extra_k] = session_state.get(f"comm_ad_{extra_k}", "")
+                t_html = generate_commercial_blog_html_table(live_comm)
+            elif prop_type == "house":
+                live_house = {
+                    k: session_state.get(f"house_ad_{k}", "")
+                    for k in (
+                        "location", "area_land", "area_gross", "floor_info", "room_bath",
+                        "direction", "heating", "parking", "move_in_date", "approval_date",
+                        "building_use", "maintenance_fee", "price_text", "trade_type",
+                        "office_name", "office_owner", "office_reg_no", "office_address",
+                        "office_phone", "include_office_info", "assistant_name", "assistant_phone",
+                    )
+                }
+                t_html = generate_blog_html_table(live_house, items=get_house_spec_table_data(live_house))
+            elif prop_type == "factory":
+                live_factory = {
+                    k: session_state.get(f"factory_ad_{k}", "")
+                    for k in (
+                        "location", "area_land", "area_gross", "zoning", "building_use",
+                        "height", "hoist", "power", "direction", "parking", "move_in_date",
+                        "approval_date", "trade_type", "price_text",
+                        "office_name", "office_owner", "office_reg_no", "office_address",
+                        "office_phone", "include_office_info", "assistant_name", "assistant_phone",
+                    )
+                }
+                t_html = generate_blog_html_table(live_factory, items=get_factory_spec_table_data(live_factory))
             else:
-                t_html = generate_blog_html_table(session_state.get("current_spec_data", DEFAULT_SPEC))
+                live_apt = {
+                    k: session_state.get(f"ad_{k}", v)
+                    for k, v in DEFAULT_SPEC.items()
+                }
+                t_html = generate_blog_html_table(live_apt)
             html_bytes = generate_standalone_blog_html_file(t_html, title=f"중개대상물표시_{clean_type}_{clean_no}")
         except Exception:
             html_bytes = b"<!DOCTYPE html><html><body></body></html>"
@@ -1262,10 +1313,13 @@ def render_quick_save_bar(prop_type: str, key_prefix: str, custom_title: str = N
             _st_ver = (0, 0)
 
         if _st_ver >= (1, 56):
-            _ss_ref = st.session_state
+            # 중요: Streamlit 1.56+ 지연 다운로드 콜백은 ScriptRunContext 바깥 HTTP 스레드에서 실행되므로
+            # st.session_state 프록시를 그대로 넘기면 모든 값이 None(빈 dict)으로 읽혀 기본 예시가 다운로드됩니다!
+            # 반드시 현재 시점의 일반 dict 스냅샷으로 복사해서 넘겨야 최신 작성 3종 파일이 100% 정확히 다운로드됩니다.
+            _ss_snapshot = dict(st.session_state)
             st.download_button(
                 label=dl_btn_label,
-                data=lambda _pt=prop_type, _ss=_ss_ref, _no=cur_no: build_3in1_bundle_zip(_pt, _ss, _no)[0],
+                data=lambda _pt=prop_type, _ss=_ss_snapshot, _no=cur_no: build_3in1_bundle_zip(_pt, _ss, _no)[0],
                 file_name=bundle_zip_name,
                 mime="application/zip",
                 use_container_width=True,
