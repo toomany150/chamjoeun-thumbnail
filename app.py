@@ -146,7 +146,7 @@ for _mod in (thumbnail_generator, property_ad_spec, commercial_ad_spec, document
             if _prev_mt is None:
                 if (_mod is document_parser and not hasattr(_mod, "format_location_dong_only")) or \
                    (_mod is naver_crawler and not hasattr(_mod, "extract_facility_info_from_crawl")) or \
-                   (_mod is property_ad_spec and _mod.DEFAULT_SPEC.get("include_office_info") is not False) or \
+                   (_mod is property_ad_spec and (_mod.DEFAULT_SPEC.get("include_office_info") is not False or any(it.get("id") == "households" and it.get("title") != "총세대수" for it in getattr(_mod, "AD_SPEC_FIELDS", [])))) or \
                    (_mod is storage_manager and not getattr(_mod, "_BUNDLE_SNAPSHOT_FIX_V2", False)) or \
                    (_mod is commercial_ad_spec and (_mod.DEFAULT_COMMERCIAL_SPEC_LEASE.get("current_use") != "" or _mod.DEFAULT_COMMERCIAL_SPEC_LEASE.get("include_office_info") is not False or _mod.DEFAULT_COMMERCIAL_SPEC_LEASE.get("facility_info") != "")):
                     _needs_reload = True
@@ -5694,14 +5694,14 @@ def render_tab_apt_ad():
             st.markdown("<b>12. 총주차대수</b>", unsafe_allow_html=True)
             st.text_input("총주차대수", key="ad_parking")
 
-        # 13. 해당면적 세대수 & 14. 건축물 용도
+        # 13. 총세대수 & 14. 건축물 용도
         c_hs1, c_hs2 = st.columns(2)
         with c_hs1:
-            st.markdown("<b>13. 해당면적 세대수</b>", unsafe_allow_html=True)
+            st.markdown("<b>13. 총세대수</b>", unsafe_allow_html=True)
             st.text_input(
-                "해당면적 세대수",
+                "총세대수",
                 key="ad_households",
-                help="건축물대장 및 매물번호 크롤링은 단지·동 전체 세대수만 제공합니다. 평형별 해당면적 세대수(예: 331세대)는 이 칸에서 수정하거나 [네이버 화면 복사 텍스트 붙여넣기]를 이용하세요."
+                help="단지 총 세대수(예: 총 1,572세대)를 입력하거나 확인하세요."
             )
         with c_hs2:
             st.markdown("<b>14. 건축물 용도</b>", unsafe_allow_html=True)

@@ -199,8 +199,8 @@ SPEC_ITEMS_META = [
     {
         "id": "households",
         "num": 13,
-        "title": "해당면적 세대수",
-        "guide": "해당 평형 세대수 및 총 세대수 병기 권장",
+        "title": "총세대수",
+        "guide": "단지 총 세대수 기재",
         "badge": "네이버광고"
     },
     {
@@ -404,7 +404,7 @@ def get_ordered_spec_table_data(data: dict) -> list[dict]:
         {"num": 10, "name": "난방(방식/연료)", "val": data.get("heating", "개별난방 / 도시가스"), "guide": "난방방식 및 연료"},
         {"num": 11, "name": "입주가능일", "val": data.get("move_in_date", "즉시입주"), "guide": "즉시입주 또는 날짜 협의"},
         {"num": 12, "name": "총주차대수", "val": data.get("parking", "1,685대 (세대당 1.07대)"), "guide": "단지 전체 및 세대당 대수"},
-        {"num": 13, "name": "해당면적 세대수", "val": data.get("households", "331세대 (총 1,572세대)"), "guide": "해당 면적형 세대수"},
+        {"num": 13, "name": "총세대수", "val": data.get("households", "총 1,572세대"), "guide": "단지 총 세대수"},
         {"num": 14, "name": "건축물 용도", "val": data.get("building_use", "공동주택 (아파트)"), "guide": "건축물대장 상 용도"},
         {"num": 15, "name": "사용승인일", "val": data.get("approval_date", "2023년 07월 28일"), "guide": "건축물대장 상 사용승인일"},
     ]
