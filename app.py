@@ -92,10 +92,11 @@ if not st.session_state.authenticated:
             """, unsafe_allow_html=True)
     st.stop()
 
-# 🛡️ [멀티탭 위젯 상태 영구 보존 - Shadow Backup]
-# Streamlit의 _compact_state/_remove_stale_widgets는 비활성 탭의 위젯 키를 2회 이상 리런 시 자동 삭제합니다.
-# 위젯에 바인딩되지 않은 전용 백업 딕셔너리(_persisted_form_backup)에 매 실행 최상단에서 실시간 저장하고,
-# 삭제된 키를 위젯·기본값 초기화 전에 즉시 복원하여 탭을 몇 번 오가도 작성 내용이 100% 영구 보존됩니다.
+# 🛡️ [멀티탭 위젯 상태 영구 보존 - Tab-Scoped Shadow Backup]
+# Streamlit의 _remove_stale_widgets가 비활성 탭의 위젯 ID를 삭제하면 _old_state[user_key]에 남아 있던
+# 초기 기본값('좀비 값', 예: '부산광역시 사상구 괘법동', '1층 / 지상 5층', '🏢 아파트')이 되살아납니다.
+# 직전 실행에서 실제로 화면에 렌더링된 탭의 위젯 키만 백업 딕셔너리(_persisted_form_backup)에 미러링하고,
+# 그 외 비활성 탭의 모든 키는 백업에서 무조건 덮어써서 좀비 기본값 부활을 100% 원천 봉쇄합니다.
 _PERSIST_PREFIXES = (
     "active_", "ad_", "comm_ad_", "comm_lease_", "comm_sale_", "comm_item_no", "comm_thumb_",
     "comm_office_", "comm_assistant_", "comm_deal_", "comm_input_naver_", "comm_custom_", "comm_poster_",
@@ -113,24 +114,75 @@ _PERSIST_PREFIXES = (
 _PERSIST_EXCLUDE_SUBSTRS = (
     "btn", "uploader", "_pdf", "_file", "_dl", "qsave", "picker_ui", "code_ui",
 )
+_TAB_OWNED_PREFIXES = {
+    ("📋 중개대상물표시", "🏢 아파트"): ("active_ad_sub", "ad_", "input_naver_"),
+    ("📋 중개대상물표시", "🏡 주택"): ("active_ad_sub", "ad_house_item_no_input", "house_ad_", "house_input_naver_"),
+    ("📋 중개대상물표시", "🏬 상가"): ("active_ad_sub", "ad_comm_item_no_input", "comm_ad_", "comm_input_naver_"),
+    ("📋 중개대상물표시", "🏭 공장"): ("active_ad_sub", "ad_factory_item_no_input", "factory_ad_", "factory_input_naver_"),
+    ("🖼️ 썸네일", "🏢 아파트"): ("active_thumb_sub", "apt_thumb_", "apt_deal_", "item_no", "main_title", "sub_title", "feature_text", "thumb_", "spec_line", "office_tel_input", "assistant_phone_input"),
+    ("🖼️ 썸네일", "🏡 주택"): ("active_thumb_sub", "house_item_no", "house_main_", "house_sub_", "house_feature_", "house_trade_", "house_price_", "house_spec", "house_show_", "house_footer_", "house_office_", "house_assistant_", "house_deal_", "house_thumb_"),
+    ("🖼️ 썸네일", "🏬 상가"): ("active_thumb_sub", "comm_thumb_", "comm_lease_", "comm_sale_", "comm_item_no", "comm_office_", "comm_assistant_", "comm_deal_"),
+    ("🖼️ 썸네일", "🏭 공장"): ("active_thumb_sub", "factory_item_no", "factory_main_", "factory_sub_", "factory_feature_", "factory_trade_", "factory_price_", "factory_spec", "factory_show_", "factory_footer_", "factory_office_", "factory_assistant_", "factory_deal_", "factory_thumb_"),
+    ("🖨️ 창문부착용A4", "🏢 아파트"): ("active_poster_sub", "poster_apt_", "apt_poster_"),
+    ("🖨️ 창문부착용A4", "🏡 주택"): ("active_poster_sub", "poster_house_", "house_poster_", "house_custom_"),
+    ("🖨️ 창문부착용A4", "🏬 상가"): ("active_poster_sub", "poster_comm_", "comm_poster_", "comm_custom_"),
+    ("🖨️ 창문부착용A4", "🏭 공장"): ("active_poster_sub", "poster_factory_", "factory_poster_", "factory_custom_"),
+    ("🖼️ 이미지➔HTML 변환", None): ("img_conv_main_",),
+    ("📁 매물보관함", None): ("storage_input_",),
+    ("🏷️ 판매완료", None): ("sold_",),
+}
+
+
+def _is_persistable_key(k: str) -> bool:
+    return k.startswith(_PERSIST_PREFIXES) and not any(ex in k for ex in _PERSIST_EXCLUDE_SUBSTRS)
+
+
+def _key_owned_by_tab(k: str, tab_sig) -> bool:
+    if k == "active_main_tab":
+        return True
+    if not tab_sig:
+        return False
+    prefixes = _TAB_OWNED_PREFIXES.get(tab_sig, ())
+    if not prefixes:
+        return False
+    # ad_comm_item_no_input 등 타 매물번호 입력창이 아파트('ad_')에 잘못 매칭되지 않도록 보호
+    if tab_sig == ("📋 중개대상물표시", "🏢 아파트") and k in ("ad_comm_item_no_input", "ad_house_item_no_input", "ad_factory_item_no_input"):
+        return False
+    return k.startswith(prefixes)
+
+
+def _backup_set(key: str, val):
+    """비위젯 백업 딕셔너리에 값을 함께 기록합니다 (크로스탭 동기화·초기화 시 백업 최신화)."""
+    try:
+        if isinstance(val, (str, bool, int, float)) and _is_persistable_key(key):
+            fb = st.session_state.get("_persisted_form_backup")
+            if isinstance(fb, dict):
+                fb[key] = val
+    except Exception:
+        pass
+
+
 _form_backup = st.session_state.get("_persisted_form_backup")
 if not isinstance(_form_backup, dict):
     _form_backup = {}
     st.session_state["_persisted_form_backup"] = _form_backup
 
-# 1단계: 현재 살아있는 최신 입력값을 비위젯 백업 딕셔너리에 미러링
-for _pk in list(st.session_state.keys()):
-    if _pk.startswith(_PERSIST_PREFIXES) and not any(ex in _pk for ex in _PERSIST_EXCLUDE_SUBSTRS):
-        try:
-            _pv = st.session_state[_pk]
-        except Exception:
-            continue
-        if isinstance(_pv, (str, bool, int, float)):
-            _form_backup[_pk] = _pv
+_last_rendered_tab_sig = st.session_state.get("_last_rendered_tab_sig")
 
-# 2단계: 탭 전환 중 Streamlit이 자동 삭제한 비활성 위젯 키를 백업에서 즉시 복원
+# 1단계: 직전 실행에서 실제로 렌더링되어 사용자가 편집할 수 있었던 탭의 위젯 값만 백업에 미러링
+if _last_rendered_tab_sig is not None:
+    for _pk in list(st.session_state.keys()):
+        if _is_persistable_key(_pk) and _key_owned_by_tab(_pk, _last_rendered_tab_sig):
+            try:
+                _pv = st.session_state[_pk]
+            except Exception:
+                continue
+            if isinstance(_pv, (str, bool, int, float)):
+                _form_backup[_pk] = _pv
+
+# 2단계: 직전 실행에서 렌더링되지 않았던(비활성) 탭의 모든 키를 백업에서 무조건 복원 (좀비 초기값 부활 100% 차단!)
 for _bk, _bv in list(_form_backup.items()):
-    if _bk not in st.session_state:
+    if _last_rendered_tab_sig is None or not _key_owned_by_tab(_bk, _last_rendered_tab_sig):
         try:
             st.session_state[_bk] = _bv
         except Exception:
@@ -2259,6 +2311,7 @@ def apply_comm_preset(p_type):
         st.session_state.comm_lease_spec2 = "추천 : 카페 · 음식점 · 판매점"
         for k, v in DEFAULT_COMMERCIAL_SPEC_LEASE.items():
             st.session_state[f"comm_ad_{k}"] = v
+            _backup_set(f"comm_ad_{k}", v)
     elif p_type == "sale":
         st.session_state.comm_thumb_mode = "💰 상가 매매 (수익형)"
         st.session_state.comm_sale_top_left = "사상 핵심상권 매매"
@@ -2269,6 +2322,7 @@ def apply_comm_preset(p_type):
         st.session_state.comm_sale_price_spec = "매매가 15억 | 보증금 8천 / 월수익 650만 | 실투자금 6억"
         for k, v in DEFAULT_COMMERCIAL_SPEC_SALE.items():
             st.session_state[f"comm_ad_{k}"] = v
+            _backup_set(f"comm_ad_{k}", v)
 
 if "comm_lease_main_title" not in st.session_state:
     apply_comm_preset("lease")
@@ -2541,6 +2595,9 @@ def _sync_apt_ad_to_thumb_poster():
     ap = str(st.session_state.get("ad_assistant_phone", "") or "").strip()
     if ap:
         st.session_state["assistant_phone_input"] = ap
+    for _sk in ("main_title", "sub_title", "poster_apt_main_title", "poster_apt_sub_title", "spec_line1", "spec_line2", "spec_line3", "spec_line4", "spec_line5", "thumb_trade_type", "poster_apt_trade_type", "thumb_price_text", "poster_apt_price", "assistant_phone_input"):
+        if _sk in st.session_state:
+            _backup_set(_sk, st.session_state[_sk])
 
 
 def _sync_comm_ad_to_thumb_poster():
@@ -2593,6 +2650,9 @@ def _sync_comm_ad_to_thumb_poster():
     ap = str(st.session_state.get("comm_ad_assistant_phone", "") or "").strip()
     if ap:
         st.session_state["comm_assistant_phone"] = ap
+    for _sk in ("comm_lease_main_title", "comm_lease_top_badge", "comm_lease_spec1", "comm_lease_spec2", "comm_sale_top_left", "comm_sale_main_sub", "comm_sale_price_spec", "comm_assistant_phone"):
+        if _sk in st.session_state:
+            _backup_set(_sk, st.session_state[_sk])
 
 
 def _sync_house_ad_to_thumb_poster():
@@ -2629,6 +2689,9 @@ def _sync_house_ad_to_thumb_poster():
     ap = str(st.session_state.get("house_ad_as_phone", "") or "").strip()
     if ap:
         st.session_state["house_assistant_phone"] = ap
+    for _sk in ("house_trade_type", "poster_house_trade_type", "house_price_text", "poster_house_price", "house_spec1", "house_spec2", "house_spec3", "house_spec4", "house_spec5", "house_feature_text", "poster_house_feature", "house_assistant_phone"):
+        if _sk in st.session_state:
+            _backup_set(_sk, st.session_state[_sk])
 
 
 def _sync_factory_ad_to_thumb_poster():
@@ -2661,6 +2724,9 @@ def _sync_factory_ad_to_thumb_poster():
     ap = str(st.session_state.get("factory_ad_as_phone", "") or "").strip()
     if ap:
         st.session_state["factory_assistant_phone"] = ap
+    for _sk in ("factory_trade_type", "poster_factory_trade_type", "factory_price_text", "poster_factory_price", "factory_spec1", "factory_spec2", "factory_spec3", "factory_spec4", "factory_spec5", "factory_assistant_phone"):
+        if _sk in st.session_state:
+            _backup_set(_sk, st.session_state[_sk])
 
 
 def apply_crawled_or_doc_data(data: dict, clean_previous: bool = True):
@@ -7583,6 +7649,8 @@ def _sync_selected_prop_from_ad(sub_val: str = None):
     st.session_state["active_poster_sub"] = chosen
     st.session_state["img_conv_main_prop_type"] = _SUB_TO_PROP_CODE.get(chosen, "apt")
     st.session_state["storage_input_prop_type"] = _SUB_TO_PROP_LABEL.get(chosen, "아파트")
+    for _sk in ("active_ad_sub", "active_thumb_sub", "active_poster_sub", "img_conv_main_prop_type", "storage_input_prop_type"):
+        _backup_set(_sk, st.session_state[_sk])
 
 
 # 프로그램 내 탭 이동 요청(_override_*) 즉시 반영 (JS setInterval 해킹 없이 100% 네이티브 초고속 전환)
@@ -7599,7 +7667,10 @@ if _ov_ad_v and _ov_ad_v in SUB_TAB_OPTIONS:
 else:
     _saved_sub = st.session_state.get("_chosen_prop_sub")
     _cur_ad_sub = st.session_state.get("active_ad_sub")
-    if _cur_ad_sub in SUB_TAB_OPTIONS:
+    if _saved_sub in SUB_TAB_OPTIONS and st.session_state.get("active_main_tab") != "📋 중개대상물표시":
+        # 다른 탭에 머무는 동안 좀비 active_ad_sub가 _chosen_prop_sub를 덮어쓰지 못하도록 보호
+        st.session_state["active_ad_sub"] = _saved_sub
+    elif _cur_ad_sub in SUB_TAB_OPTIONS:
         st.session_state["_chosen_prop_sub"] = _cur_ad_sub
     elif _saved_sub in SUB_TAB_OPTIONS:
         st.session_state["active_ad_sub"] = _saved_sub
@@ -7692,3 +7763,23 @@ elif selected_main_tab == "📁 매물보관함":
 
 elif selected_main_tab == "🏷️ 판매완료":
     render_tab_sold_complete()
+
+# 현재 렌더링된 탭 시그니처 기록 + 해당 탭의 모든 최신 입력값을 비위젯 백업 딕셔너리에 확정 저장
+_cur_rendered_sub = None
+if selected_main_tab == "📋 중개대상물표시":
+    _cur_rendered_sub = st.session_state.get("active_ad_sub", SUB_TAB_OPTIONS[0])
+elif selected_main_tab == "🖼️ 썸네일":
+    _cur_rendered_sub = st.session_state.get("active_thumb_sub", SUB_TAB_OPTIONS[0])
+elif selected_main_tab == "🖨️ 창문부착용A4":
+    _cur_rendered_sub = st.session_state.get("active_poster_sub", SUB_TAB_OPTIONS[0])
+
+_cur_tab_sig = (selected_main_tab, _cur_rendered_sub)
+st.session_state["_last_rendered_tab_sig"] = _cur_tab_sig
+for _ck in list(st.session_state.keys()):
+    if _is_persistable_key(_ck) and _key_owned_by_tab(_ck, _cur_tab_sig):
+        try:
+            _cv = st.session_state[_ck]
+        except Exception:
+            continue
+        if isinstance(_cv, (str, bool, int, float)):
+            _form_backup[_ck] = _cv
