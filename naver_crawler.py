@@ -9,6 +9,7 @@
 import os
 import re
 import json
+import functools
 import urllib.parse
 from typing import Dict, Any, Tuple, Optional
 import requests
@@ -1108,6 +1109,9 @@ def parse_naver_next_hydration(html: str) -> Dict[str, Any]:
         res['main_title'] = c_name
 
     # 2. 소재지 조합 (시/도 + 구/군 + 읍/면/동 + 지번 + (단지명 동명))
+    pnu_val = str(key_info.get('key', {}).get('pnu') or '').strip()
+    if re.fullmatch(r'\d{19}', pnu_val):
+        res['pnu'] = pnu_val
     addr = complex_info.get('address', {}) or {}
     key_addr = key_info.get('address', {}) or {}
     basic_addr = basic_info.get('detailInfo', {}).get('articleDetailInfo', {}) or {}
@@ -1342,6 +1346,88 @@ def parse_naver_next_hydration(html: str) -> Dict[str, Any]:
     return res
 
 
+def _parse_eum_zoning_html(html: str) -> Dict[str, str]:
+    """토지이음(eum.go.kr) 필지 상세 HTML에서 국토계획법 용도지역·용도지구·지번소재지·대지면적을 정밀 추출합니다."""
+    out: Dict[str, str] = {}
+    if not html:
+        return out
+
+    # 1. 공식 JS 배열 sehUcodeListExt: "[{ucode=UQA220, uname=일반상업지역}, {ucode=UQI100, uname=방화지구}]"
+    m_ext = re.search(r'var\s+sehUcodeListExt\s*=\s*"([^"]+)"', html)
+    regions = []
+    districts = []
+    _REGION_SUFFIXES = (
+        "주거지역", "상업지역", "공업지역", "녹지지역",
+        "관리지역", "농림지역", "자연환경보전지역", "도시지역",
+    )
+    if m_ext:
+        raw_ext = m_ext.group(1)
+        for ucode, uname in re.findall(r'\{ucode=([A-Z0-9]+)\s*,\s*uname=([^}]+)\}', raw_ext):
+            uname_c = uname.strip()
+            if not uname_c:
+                continue
+            is_reg = ucode.startswith(("UQA", "UQB", "UQC", "UQD")) or uname_c.endswith(_REGION_SUFFIXES)
+            if is_reg:
+                if uname_c not in regions:
+                    regions.append(uname_c)
+            else:
+                if uname_c not in districts:
+                    districts.append(uname_c)
+
+    # '도시지역'이 구체적 용도지역(예: 일반상업지역, 제2종일반주거지역)과 함께 있으면 구체적 용도지역만 표기
+    if len(regions) > 1 and "도시지역" in regions:
+        regions = [r for r in regions if r != "도시지역"]
+
+    if regions:
+        out["zone_region"] = ", ".join(regions)
+    if districts:
+        out["zone_district"] = ", ".join(districts)
+
+    # 2. 지번 소재지 (전국 모든 시/구/동 자동 지원)
+    m_loc = re.search(r'<th[^>]*>\s*소재지\s*</th>\s*<td[^>]*>(.*?)</td>', html, re.DOTALL)
+    if m_loc:
+        loc_txt = ' '.join(re.sub(r'<[^>]+>', ' ', m_loc.group(1)).split()).strip()
+        if loc_txt and re.search(r'[가-힣]+(?:동|읍|면|가|리)', loc_txt):
+            out["location"] = loc_txt
+
+    # 3. 대지면적 (㎡)
+    m_area = re.search(r'<th[^>]*>\s*면적\s*</th>\s*<td[^>]*>(.*?)</td>', html, re.DOTALL)
+    if m_area:
+        area_txt = ' '.join(re.sub(r'<[^>]+>', ' ', m_area.group(1)).split())
+        m_num = re.search(r'([\d,]+(?:\.\d+)?)\s*㎡', area_txt)
+        if m_num:
+            out["area_land"] = m_num.group(1).replace(",", "")
+
+    return out
+
+
+@functools.lru_cache(maxsize=256)
+def _fetch_zoning_by_pnu_cached(pnu: str) -> Tuple[Tuple[str, str], ...]:
+    url = f"https://www.eum.go.kr/web/ar/lu/luLandDet.jsp?selGbn=umd&isNoScr=script&mode=search&pnu={pnu}"
+    hdr = {
+        "User-Agent": HEADERS["User-Agent"],
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "ko-KR,ko;q=0.9",
+        "Referer": "https://www.eum.go.kr/",
+    }
+    try:
+        r = requests.get(url, headers=hdr, timeout=4)
+        if r.status_code == 200 and len(r.text) > 1000:
+            parsed = _parse_eum_zoning_html(r.text)
+            return tuple(parsed.items())
+    except Exception:
+        pass
+    return ()
+
+
+def fetch_zoning_by_pnu(pnu: str) -> Dict[str, str]:
+    """네이버 매물의 19자리 필지고유번호(PNU)로 국토부 토지이음(eum.go.kr)에서 용도지역·용도지구·지번소재지를 조회합니다."""
+    pnu_clean = re.sub(r'\D', '', str(pnu or ''))
+    if len(pnu_clean) != 19:
+        return {}
+    return dict(_fetch_zoning_by_pnu_cached(pnu_clean))
+
+
 def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
     """
     [핵심 크롤러 함수]
@@ -1418,14 +1504,14 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                     proxy_ver = int(p_json.get("proxy_version", 1) or 1)
                     if str(p_data.get("floor_info") or "").strip() in ["-", "- / -", "-/-"]:
                         p_data["floor_info"] = ""
-                    check_keys = ("location", "floor_info", "building_use", "approval_date", "move_in_date", "structure", "zone_region", "zone_district") if is_proxy_comm else ("location", "floor_info", "building_use", "approval_date", "move_in_date")
+                    check_keys = ("location", "floor_info", "building_use", "approval_date", "move_in_date", "structure", "zone_region", "zone_district")
                     missing_core = [
                         k for k in check_keys
                         if not str(p_data.get(k) or "").strip()
                     ]
                     if proxy_ver < 3 and missing_core:
                         try:
-                            r_enr = requests.get(f"https://fin.land.naver.com/articles/{article_no}", headers=HEADERS, timeout=3)
+                            r_enr = requests.get(f"https://fin.land.naver.com/articles/{article_no}", headers=HEADERS, timeout=4)
                             if r_enr.status_code == 200 and len(r_enr.text) > 5000:
                                 h_enr = parse_naver_next_hydration(r_enr.text)
                                 for ek, ev in (h_enr or {}).items():
@@ -1468,6 +1554,10 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                                     ldn_m = re.search(r'\\?"legalDivisionNumber\\?"\s*:\s*\\?"(\d{10})\\?"', r_enr.text)
                                     if ldn_m and ldn_m.group(1) in _LEGAL_DIVISION_MAP:
                                         p_data["location"] = _LEGAL_DIVISION_MAP[ldn_m.group(1)]
+                                if not p_data.get("pnu"):
+                                    pnu_m = re.search(r'\\?"pnu\\?"\s*:\s*\\?"(\d{19})\\?"', r_enr.text)
+                                    if pnu_m:
+                                        p_data["pnu"] = pnu_m.group(1)
                                 # 관리비 세부 보강
                                 e_fee, e_det = extract_maintenance_fee_and_detail(
                                     data_map=enr_map,
@@ -1480,6 +1570,17 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                                     p_data["maintenance_detail"] = e_det
                         except Exception:
                             pass
+
+                    # PNU(19자리 필지고유번호)가 있고 용도지역·용도지구·소재지가 비어 있으면 토지이음(eum.go.kr)에서 자동 보강
+                    if p_data.get("pnu") and (
+                        not str(p_data.get("zone_region") or "").strip()
+                        or not str(p_data.get("zone_district") or "").strip()
+                        or not str(p_data.get("location") or "").strip()
+                    ):
+                        eum_info = fetch_zoning_by_pnu(p_data["pnu"])
+                        for ek, ev in eum_info.items():
+                            if ev and not str(p_data.get(ek) or "").strip():
+                                p_data[ek] = ev
 
                     # 프록시 응답에서도 주요 설비 및 시설 추출 (특징·설명 분석)
                     if not p_data.get("facility_info"):
@@ -1861,6 +1962,21 @@ def crawl_naver_article(article_input: str) -> Tuple[bool, str, Dict[str, Any]]:
                     bjd_loc = _LEGAL_DIVISION_MAP.get(ldn_m.group(1))
                     if bjd_loc:
                         res_data["location"] = bjd_loc
+
+            # PNU(19자리 필지고유번호) 추출 → 국토부 토지이음(eum.go.kr)에서 용도지역·용도지구·지번소재지 자동 보강
+            if not res_data.get("pnu"):
+                pnu_m = re.search(r'\\?"pnu\\?"\s*:\s*\\?"(\d{19})\\?"', html)
+                if pnu_m:
+                    res_data["pnu"] = pnu_m.group(1)
+            if res_data.get("pnu") and (
+                not str(res_data.get("zone_region") or "").strip()
+                or not str(res_data.get("zone_district") or "").strip()
+                or not str(res_data.get("location") or "").strip()
+            ):
+                eum_info = fetch_zoning_by_pnu(res_data["pnu"])
+                for ek, ev in eum_info.items():
+                    if ev and not str(res_data.get(ek) or "").strip():
+                        res_data[ek] = ev
 
     except Exception as e:
         error_reasons.append(f"웹 상세 조회: {e}")

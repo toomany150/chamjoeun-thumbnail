@@ -160,5 +160,22 @@ class TestNaverCrawler(unittest.TestCase):
             self.assertEqual(c_data.get("article_no"), "2664012103")
             self.assertEqual(c_data.get("item_no"), "2664012103")
 
+    def test_parse_eum_zoning_html(self):
+        import naver_crawler as nc
+        sample_eum_html = '''
+        <script>
+        var sehUcodeListExt = "[{ucode=UQA01X, uname=도시지역}, {ucode=UQA220, uname=일반상업지역}, {ucode=UQI100, uname=방화지구}, {ucode=UQQ300, uname=지구단위계획구역}]";
+        </script>
+        <table>
+            <tr><th>소재지</th><td>부산광역시 사상구 괘법동 271-21</td></tr>
+            <tr><th>면적</th><td>238.8 ㎡</td></tr>
+        </table>
+        '''
+        res = nc._parse_eum_zoning_html(sample_eum_html)
+        self.assertEqual(res.get("zone_region"), "일반상업지역")
+        self.assertEqual(res.get("zone_district"), "방화지구, 지구단위계획구역")
+        self.assertEqual(res.get("location"), "부산광역시 사상구 괘법동 271-21")
+        self.assertEqual(res.get("area_land"), "238.8")
+
 if __name__ == "__main__":
     unittest.main()
