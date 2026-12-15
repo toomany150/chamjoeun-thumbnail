@@ -613,7 +613,7 @@ def parse_naver_clipboard_text(text: str) -> Dict[str, Any]:
     if dist_m:
         res["zone_district"] = dist_m.group(1).strip()
     else:
-        found_dists = [d for d in ["방화지구", "지구단위계획구역", "시가지경관지구", "과밀억제권역"] if d in text]
+        found_dists = [d for d in ["방화지구", "지구단위계획구역", "시가지경관지구", "방재지구", "고도지구", "미관지구"] if d in text]
         if found_dists:
             res["zone_district"] = ", ".join(found_dists)
 
@@ -967,7 +967,7 @@ def _extract_zoning_and_structure_from_desc(desc_text: str) -> Dict[str, str]:
     if not out.get("zone_district"):
         found_d = [
             zd for zd in [
-                "가로구역별최고높이제한지역", "지구단위계획구역", "방화지구",
+                "지구단위계획구역", "방화지구",
                 "시가지경관지구", "자연경관지구", "고도지구", "개발제한구역", "과밀억제권역"
             ]
             if zd in desc_cond

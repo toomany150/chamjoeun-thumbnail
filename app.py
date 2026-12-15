@@ -222,7 +222,7 @@ for _mod in (thumbnail_generator, property_ad_spec, commercial_ad_spec, document
             _prev_mt = getattr(_mod, "_loaded_file_mtime", None)
             _needs_reload = (_prev_mt is not None and _prev_mt != _mt)
             if _prev_mt is None:
-                if (_mod is document_parser and not hasattr(_mod, "format_location_dong_only")) or \
+                if (_mod is document_parser and not getattr(_mod, "_STRICT_MOLIT_ZONING_V2", False)) or \
                    (_mod is naver_crawler and not hasattr(_mod, "fetch_zoning_by_pnu")) or \
                    (_mod is property_ad_spec and (_mod.DEFAULT_SPEC.get("include_office_info") is not False or any(it.get("id") == "households" and it.get("title") != "총세대수" for it in getattr(_mod, "AD_SPEC_FIELDS", [])))) or \
                    (_mod is storage_manager and not getattr(_mod, "_BUNDLE_SNAPSHOT_FIX_V2", False)) or \

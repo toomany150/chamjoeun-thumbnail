@@ -98,12 +98,13 @@ class TestDocumentParser(unittest.TestCase):
         self.assertNotIn("방화지구", res.get("zone_region", ""))
         self.assertNotIn("지구단위계획구역", res.get("zone_region", ""))
 
-        # 14번 용도지구: 지구/구역/제한지역 목록 정확 추출
+        # 14번 용도지구: 국토계획법 용도지구·용도구역만 정확 추출 (타법령 가로구역/상대보호/과밀억제 등 배제)
         dist = res.get("zone_district", "")
         self.assertIn("방화지구", dist)
         self.assertIn("지구단위계획구역", dist)
-        self.assertIn("가로구역별 최고높이 제한지역", dist)
-        self.assertIn("상대보호구역", dist)
+        self.assertNotIn("가로구역별 최고높이 제한지역", dist)
+        self.assertNotIn("상대보호구역", dist)
+        self.assertNotIn("과밀억제권역", dist)
 
         # 16번 사용승인일: 토지이용계획에는 존재하지 않으므로 설정되지 않아야 함
         self.assertIsNone(res.get("approval_date"))
@@ -149,12 +150,12 @@ class TestDocumentParser(unittest.TestCase):
         # 14번 용도지역: 토지이용계획상의 용도지역
         self.assertEqual(merged.get("zone_region"), "일반상업지역")
 
-        # 14번 용도지구: 토지이용계획상의 정밀 지구/구역 목록
+        # 14번 용도지구: 국토계획법 용도지구·용도구역만 추출 (타법령 규제 제외)
         dist = merged.get("zone_district", "")
         self.assertIn("방화지구", dist)
         self.assertIn("지구단위계획구역", dist)
-        self.assertIn("가로구역별 최고높이 제한지역", dist)
-        self.assertIn("상대보호구역", dist)
+        self.assertNotIn("가로구역별 최고높이 제한지역", dist)
+        self.assertNotIn("상대보호구역", dist)
 
     def test_script_document_fusion(self):
         combined_script = """
@@ -176,7 +177,7 @@ class TestDocumentParser(unittest.TestCase):
         self.assertEqual(parsed.get("approval_date"), "2017년 11월 20일")
         self.assertEqual(parsed.get("zone_region"), "준주거지역")
         self.assertIn("방화지구", parsed.get("zone_district", ""))
-        self.assertIn("상대보호구역", parsed.get("zone_district", ""))
+        self.assertNotIn("상대보호구역", parsed.get("zone_district", ""))
 
     def test_commercial_window_poster_custom_cards(self):
         from thumbnail_generator import render_a4_window_poster
@@ -586,23 +587,26 @@ class TestDocumentParser(unittest.TestCase):
         지목: 대 | 면적: 215.4㎡
         지역·지구 등 지정여부
         「국토의 계획 및 이용에 관한 법률」에 따른 지역·지구 등
-        도시지역, 일반상업지역, 가로구역별 최고높이 제한지역
+        도시지역, 일반상업지역, 방화지구
         다른 법령 등에 따른 지역·지구 등
-        가축사육제한구역<가축분뇨의 관리 및 이용에 관한 법률>
+        가로구역별 최고높이 제한지역, 상대보호구역, 비행안전제6구역, 가축사육제한구역<가축분뇨의 관리 및 이용에 관한 법률>
 
         확인도면 (축척 1/1,200)
         범례: 제1종전용주거지역, 제2종전용주거지역, 제1종일반주거지역, 제2종일반주거지역, 제3종일반주거지역,
-        준주거지역, 중심상업지역, 근린상업지역, 방화지구, 고도지구, 지구단위계획구역, 개발제한구역
+        준주거지역, 중심상업지역, 근린상업지역, 고도지구, 지구단위계획구역, 개발제한구역
         --- PAGE BREAK ---
         지역·지구별 행위제한 내용
-        제1종전용주거지역, 제2종전용주거지역, 방화지구, 경관지구 ...
+        제1종전용주거지역, 제2종전용주거지역, 경관지구 ...
         """
         lu_res = parse_land_use_plan(land_use_with_legend)
-        self.assertIn("일반상업지역", lu_res.get("zone_region", ""))
+        self.assertEqual(lu_res.get("zone_region"), "일반상업지역")
+        self.assertEqual(lu_res.get("zone_district"), "방화지구")
+        self.assertNotIn("도시지역", lu_res.get("zone_region", ""))
         self.assertNotIn("제1종전용주거지역", lu_res.get("zone_region", ""))
-        self.assertNotIn("제2종전용주거지역", lu_res.get("zone_region", ""))
-        self.assertIn("가로구역별 최고높이 제한지역", lu_res.get("zone_district", ""))
-        self.assertNotIn("방화지구", lu_res.get("zone_district", ""))
+        self.assertNotIn("가로구역별 최고높이 제한지역", lu_res.get("zone_district", ""))
+        self.assertNotIn("상대보호구역", lu_res.get("zone_district", ""))
+        self.assertNotIn("비행안전제6구역", lu_res.get("zone_district", ""))
+        self.assertNotIn("가축사육제한구역", lu_res.get("zone_district", ""))
         self.assertNotIn("고도지구", lu_res.get("zone_district", ""))
 
         # 2. 도로명주소 + OCR 영문 깨짐 차단 및 지번주소 동까지만 추출

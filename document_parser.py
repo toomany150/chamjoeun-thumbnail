@@ -660,40 +660,30 @@ LEGAL_ZONING_REGIONS = [
     "농림지역", "자연환경보전지역", "도시지역"
 ]
 
-# 대한민국 법정 용도지구/구역 및 타법령 규제구역 표준 목록
+# 대한민국 국토계획법상 법정 용도지구·용도구역 표준 목록
+# (타법령 규제인 가로구역별 최고높이 제한지역·상대보호구역·비행안전구역·가축사육제한구역·과밀억제권역 등은 제외)
 LEGAL_ZONING_DISTRICTS = [
-    # 가로구역 높이제한 및 구역계획
-    "가로구역별 최고높이 제한지역", "가로구역별최고높이제한지역", "가로구역별 최고높이 지정구역", "가로구역별최고높이지정구역",
-    "지구단위계획구역", "도시지역외지구단위계획구역",
-    # 용도지구
+    # 국토계획법 용도지구
     "방화지구", "방재지구", "시가지방재지구", "자연방재지구",
-    "자연경관지구", "시가지경관지구", "특화경관지구", "경관지구", "미관지구", "역사문화미관지구",
+    "자연경관지구", "시가지경관지구", "특화경관지구", "경관지구",
+    "역사문화미관지구", "일반미관지구", "미관지구",
     "최고고도지구", "최저고도지구", "고도지구",
     "역사문화환경보호지구", "중요시설물보호지구", "생태계보호지구", "보호지구",
     "자연취락지구", "집단취락지구", "취락지구",
     "주거개발진흥지구", "산업유통개발진흥지구", "관광휴양개발진흥지구", "복합개발진흥지구", "특정개발진흥지구", "개발진흥지구",
     "특정용도제한지구", "복합용도지구",
-    # 용도구역
+    # 국토계획법 용도구역
+    "지구단위계획구역", "도시지역외지구단위계획구역",
     "개발제한구역", "도시자연공원구역", "시가화조정구역", "수산자원보호구역", "입지규제최소구역",
-    "성장관리방안수립지역", "성장관리계획구역",
-    # 타법령 규제구역 (교육, 환경, 군사, 문화재 등)
-    "상대보호구역", "절대보호구역", "교육환경보호구역",
-    "과밀억제권역", "성장관리권역", "자연보전권역",
-    "역사문화환경보존지역", "문화재보존영향검토대상구역",
-    "비행안전제1구역", "비행안전제2구역", "비행안전제3구역", "비행안전제4구역", "비행안전제5구역", "비행안전제6구역", "비행안전구역",
-    "군사시설보호구역", "제한보호구역",
-    "가축사육제한구역", "배출시설설치제한지역", "공장설립제한지역", "상수원보호구역",
-    "정비구역", "재개발구역", "재건축구역", "재정비촉진지구",
-    "토지거래계약에관한허가구역", "토지거래허가구역",
-    "투기과열지구", "조정대상지역"
 ]
+_STRICT_MOLIT_ZONING_V2 = True
 
 
 def _extract_land_use_designation_section(text: str) -> str:
     """
-    토지이용계획확인원(토지e음·정부24·일사편리)에서 '확인도면 범례' 및 2페이지 이후
-    '지역·지구별 행위제한 내용' / '참고사항' / '유의사항'을 완벽히 배제하고,
-    해당 필지에 실제 지정된 '지역·지구 등 지정여부' 본문 영역만 정밀 절단하여 반환합니다.
+    토지이용계획확인원(토지e음·정부24·일사편리)에서 '다른 법령 등에 따른 지역·지구등',
+    '확인도면 범례' 및 2페이지 이후 '행위제한 내용' / '참고사항' / '유의사항'을 완벽히 배제하고,
+    「국토의 계획 및 이용에 관한 법률」에 따른 지정여부 본문 영역만 정밀 절단하여 반환합니다.
     """
     if not text:
         return ""
@@ -713,8 +703,9 @@ def _extract_land_use_designation_section(text: str) -> str:
 
     section = text[start_idx:]
 
-    # 2. 종료 경계(범례·도면·행위제한·유의사항·페이지 구분선) 즉시 절단
+    # 2. 종료 경계(다른 법령·범례·도면·행위제한·유의사항·페이지 구분선) 즉시 절단
     stop_patterns = [
+        r"다\s*른\s*법\s*령",
         r"확\s*인\s*도\s*면",
         r"범\s*례",
         r"행\s*위\s*제\s*한",
@@ -738,15 +729,15 @@ def _extract_land_use_designation_section(text: str) -> str:
 def separate_region_and_district(region_raw: str, district_raw: str = "") -> Tuple[str, str]:
     """
     토지이용계획 및 건축물대장 텍스트에서 14번 점검항목인
-    - 용도지역 (zone_region: 일반상업지역, 준주거지역 등)
-    - 용도지구/구역 (zone_district: 방화지구, 지구단위계획구역, 가로구역최고높이제한지역 등)
+    - 용도지역 (zone_region: 일반상업지역, 준주거지역 등 핵심 용도지역만 추출 · '도시지역' 중복 제거)
+    - 용도지구/구역 (zone_district: 국토계획법상 방화지구, 지구단위계획구역 등만 추출 · 타법령 규제 배제)
     을 법적 정의에 맞춰 엄격히 상호 분리합니다. 띄어쓰기 오차(예: '일반 상업지역', '방화 지구')도 완벽히 보정합니다.
     """
     combined = f"{region_raw} {district_raw}".strip()
     if not combined:
         return "", ""
-    # 범례/도면/행위제한 영역이 섞여 들어왔다면 안전 차단
-    for stop_pat in [r"확\s*인\s*도\s*면", r"범\s*례", r"행\s*위\s*제\s*한", r"유\s*의\s*사\s*항"]:
+    # 다른 법령 / 범례 / 도면 / 행위제한 영역이 섞여 들어왔다면 안전 차단
+    for stop_pat in [r"다\s*른\s*법\s*령", r"확\s*인\s*도\s*면", r"범\s*례", r"행\s*위\s*제\s*한", r"유\s*의\s*사\s*항"]:
         ms = re.search(stop_pat, combined)
         if ms and ms.start() > 10:
             combined = combined[:ms.start()].strip()
@@ -765,27 +756,17 @@ def separate_region_and_district(region_raw: str, district_raw: str = "") -> Tup
     specific_regions = [r for r in found_regions if r != "도시지역"]
     if len(specific_regions) >= 5:
         found_regions = []
+    elif specific_regions and "도시지역" in found_regions:
+        # 구체적 용도지역(예: 일반상업지역)이 있으면 상위 포괄명 '도시지역'은 제거하여 깔끔하게 1개만 표기
+        found_regions = specific_regions
 
-    # 2. 용도지구/구역 추출
+    # 2. 국토계획법 용도지구/용도구역만 정확히 추출 (타법령 가로구역/상대보호/비행안전/가축사육 등 원천 배제)
     found_districts = []
     for d in LEGAL_ZONING_DISTRICTS:
         d_cond = d.replace(" ", "")
         if d_cond in combined_condensed:
             if not any(d_cond in longer.replace(" ", "") for longer in found_districts):
                 found_districts.append(d)
-
-    # 3. 보강 패턴 (줄바꿈 매칭 방지: [ \t]* 만 허용, 범례 오염이 아닐 때만 실행)
-    if len(found_districts) < 8:
-        pat = r"[가-힣0-9]{2,12}[ \t]*(?:지구|구역|권역|제한지역|보존지역|보호구역)"
-        for m in re.findall(pat, combined):
-            m_clean = re.sub(r"\s+", "", m).strip()
-            if any(m_clean in r.replace(" ", "") or r.replace(" ", "") in m_clean for r in found_regions):
-                continue
-            if m_clean in ["용도지구", "용도구역", "지역지구", "지정구역", "지정여부", "해당구역", "지정지역", "대상구역", "제한구역", "보호구역"]:
-                continue
-            if any(m_clean in d.replace(" ", "") or d.replace(" ", "") in m_clean for d in found_districts):
-                continue
-            found_districts.append(m.strip())
 
     # [범례 오염 방어] 용도지구가 10개 이상 무더기로 잡혔다면 도면 범례 전체가 섞인 것이므로 비움
     if len(found_districts) >= 10:
