@@ -222,7 +222,7 @@ for _mod in (thumbnail_generator, property_ad_spec, commercial_ad_spec, document
             _prev_mt = getattr(_mod, "_loaded_file_mtime", None)
             _needs_reload = (_prev_mt is not None and _prev_mt != _mt)
             if _prev_mt is None:
-                if (_mod is document_parser and not getattr(_mod, "_STRICT_MOLIT_ZONING_V2", False)) or \
+                if (_mod is document_parser and not hasattr(_mod, "parse_commercial_proposal_pdf")) or \
                    (_mod is naver_crawler and not hasattr(_mod, "fetch_zoning_by_pnu")) or \
                    (_mod is property_ad_spec and (_mod.DEFAULT_SPEC.get("include_office_info") is not False or any(it.get("id") == "households" and it.get("title") != "총세대수" for it in getattr(_mod, "AD_SPEC_FIELDS", [])))) or \
                    (_mod is storage_manager and not getattr(_mod, "_BUNDLE_SNAPSHOT_FIX_V2", False)) or \
@@ -295,7 +295,9 @@ from document_parser import (
     format_location_dong_only,
     format_commercial_location_dong_only,
     identify_document_type,
-    extract_pages_text_from_pdf
+    extract_pages_text_from_pdf,
+    parse_commercial_proposal_pdf,
+    parse_commercial_proposal_text
 )
 from naver_crawler import (
     crawl_naver_article,
@@ -3164,6 +3166,66 @@ def apply_factory_crawled_or_doc_data(data: dict, clean_previous: bool = True):
     if data.get("main_title"):
         safe_set_session_state("factory_main_title", str(data["main_title"]))
 
+def apply_commercial_proposal_data(data: dict):
+    """고객제안서(상가 입지·상권 통합 브리핑) PDF 분석 결과를 상가 썸네일 문구 및 빈 중개대상물 항목에 반영합니다. (사진은 제외)"""
+    if not data:
+        return
+    _invalidate_bundle_cache("comm")
+
+    is_sale = bool(data.get("is_sale", False))
+    safe_set_session_state("comm_thumb_mode", "💰 상가 매매 (수익형)" if is_sale else "🔑 상가 임차 (월세)")
+
+    for tk in (
+        "comm_lease_top_badge", "comm_lease_cp_top", "comm_lease_main_title",
+        "comm_lease_cp_bot", "comm_lease_pin_bubble", "comm_lease_spec1", "comm_lease_spec2",
+        "comm_sale_top_left", "comm_sale_top_right", "comm_sale_main_hl",
+        "comm_sale_main_sub", "comm_sale_price_spec",
+    ):
+        if data.get(tk):
+            safe_set_session_state(tk, str(data[tk]).strip())
+
+    # 상가 창문전단지 A4 문구도 함께 최신화
+    if not is_sale:
+        if data.get("comm_lease_main_title"):
+            safe_set_session_state("poster_comm_l_title", str(data["comm_lease_main_title"]).strip())
+        if data.get("comm_lease_cp_top"):
+            safe_set_session_state("poster_comm_l_sub", str(data["comm_lease_cp_top"]).strip())
+        if data.get("comm_lease_top_badge"):
+            safe_set_session_state("poster_comm_l_feat", str(data["comm_lease_top_badge"]).strip())
+        if data.get("comm_lease_spec1"):
+            safe_set_session_state("poster_comm_l_price", str(data["comm_lease_spec1"]).strip())
+    else:
+        if data.get("comm_sale_main_sub"):
+            safe_set_session_state("poster_comm_s_title", str(data["comm_sale_main_sub"]).strip())
+        if data.get("comm_sale_top_left"):
+            safe_set_session_state("poster_comm_s_sub", str(data["comm_sale_top_left"]).strip())
+        if data.get("comm_sale_main_hl"):
+            safe_set_session_state("poster_comm_s_price", str(data["comm_sale_main_hl"]).strip())
+
+    # 중개대상물표시에서 비어 있거나 기본 예시 그대로인 항목만 안전 보강 (기존 입력값은 덮어쓰지 않음)
+    _ad_fill_map = [
+        ("location", "comm_ad_location"),
+        ("area_exclusive", "comm_ad_area_exclusive"),
+        ("area_contract", "comm_ad_area_contract"),
+        ("floor_info", "comm_ad_floor_info"),
+        ("price_text", "comm_ad_price_text"),
+        ("parking", "comm_ad_parking"),
+        ("structure", "comm_ad_structure"),
+        ("approval_date", "comm_ad_approval_date"),
+        ("recommended_use", "comm_ad_recommended_use"),
+        ("zone_region", "comm_ad_zone_region"),
+        ("zone_district", "comm_ad_zone_district"),
+    ]
+    for src_k, dst_k in _ad_fill_map:
+        new_v = str(data.get(src_k) or "").strip()
+        if not new_v:
+            continue
+        cur_v = str(st.session_state.get(dst_k, "") or "").strip()
+        sample_v = str(DEFAULT_COMMERCIAL_SPEC_LEASE.get(src_k, "") or "").strip()
+        if not cur_v or cur_v in ("-", "공부상 미기재", "공부상 미기재 (주차불가)") or (sample_v and cur_v == sample_v):
+            safe_set_session_state(dst_k, new_v)
+
+
 # ====================================================
 # 🛡️ [위젯 충돌 원천 차단] 지연 상태 큐 최상단 일괄 처리기
 # 위젯(Tab 1, Tab 2 등)이 렌더링되기 전 최상단에서 세션 스테이트를 안전하게 업데이트합니다.
@@ -3175,6 +3237,8 @@ if "_pending_state_action" in st.session_state and st.session_state["_pending_st
         apply_crawled_or_doc_data(pending_act["data"], clean_previous=pending_act.get("clean_previous", True))
     elif act_type == "apply_comm":
         apply_commercial_crawled_or_doc_data(pending_act["data"], clean_previous=pending_act.get("clean_previous", True))
+    elif act_type == "apply_comm_proposal":
+        apply_commercial_proposal_data(pending_act["data"])
     elif act_type == "apply_house":
         apply_house_crawled_or_doc_data(pending_act["data"], clean_previous=pending_act.get("clean_previous", True))
     elif act_type == "apply_factory":
@@ -3867,6 +3931,34 @@ def render_tab_comm_thumb():
         )
         st.session_state.comm_thumb_mode = selected_comm_mode
         is_sale_mode = "매매" in selected_comm_mode
+
+        if st.session_state.get("last_comm_proposal_msg"):
+            st.success(st.session_state.pop("last_comm_proposal_msg"))
+
+        with st.expander("📄 고객제안서(상권 브리핑) PDF로 썸네일 문구 자동 완성 (사진 제외)", expanded=True):
+            st.caption("상가 입지·상권 통합 브리핑 PDF를 올리면 교통·배후세대·임대조건·추천업종 TOP 3를 분석해 썸네일 문구를 1초 만에 채워줍니다. (※ PDF 속 사진은 가져오지 않습니다)")
+            up_comm_proposal_pdf = st.file_uploader(
+                "📄 고객제안서 PDF 파일 업로드",
+                type=["pdf"],
+                key="comm_proposal_pdf_uploader",
+                help="상가 입지·상권 통합 브리핑 PDF를 드래그하거나 선택하세요. 사진은 제외하고 문구만 썸네일에 자동 입력됩니다."
+            )
+            if up_comm_proposal_pdf is not None:
+                prop_sig = f"{up_comm_proposal_pdf.name}_{up_comm_proposal_pdf.size}"
+                reapply_prop = st.button("⚡ 제안서 내용으로 썸네일 문구 다시 채우기", key="btn_reapply_comm_proposal", use_container_width=True)
+                if st.session_state.get("last_comm_proposal_pdf_sig") != prop_sig or reapply_prop:
+                    with st.spinner("고객제안서 PDF 상권·입지·추천업종 분석 중..."):
+                        try:
+                            up_comm_proposal_pdf.seek(0)
+                            prop_parsed = parse_commercial_proposal_pdf(up_comm_proposal_pdf)
+                            st.session_state["last_comm_proposal_pdf_sig"] = prop_sig
+                            if prop_parsed:
+                                st.session_state["last_comm_proposal_msg"] = f"🎉 고객제안서 [{up_comm_proposal_pdf.name}] 분석 완료! 입지·배후세대·임대조건·추천업종 문구가 썸네일에 자동 반영되었습니다. (사진 제외)"
+                                queue_state_update("apply_comm_proposal", data=prop_parsed)
+                            else:
+                                st.warning("⚠️ PDF에서 상권/입지 텍스트를 추출하지 못했습니다. 텍스트가 포함된 고객제안서 PDF인지 확인해 주세요.")
+                        except Exception as prop_err:
+                            st.error(f"고객제안서 PDF 분석 중 오류가 발생했습니다: {prop_err}")
 
         # 빠른 추천 프리셋
         col_cpr1, col_cpr2, col_cpr3 = st.columns([1, 1, 1])

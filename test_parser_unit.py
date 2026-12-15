@@ -675,6 +675,51 @@ class TestDocumentParser(unittest.TestCase):
         self.assertEqual(hyd.get("location"), "부산광역시 사상구 괘법동")
         self.assertEqual(hyd.get("price_text"), "보증금 3,000만원 / 월세 150만원")
 
+    def test_parse_commercial_proposal_text(self):
+        from document_parser import parse_commercial_proposal_text
+
+        sample_proposal = """
+        상가 입지·상권 통합 브리핑
+        부산광역시 사상구 괘법동 271-21
+        임대 조건 (보증금 / 월세)
+        3,000만원 / 150만원
+        전용면적 / 층수 57.00㎡ 1층 / 4층 · 계약 57.00㎡
+        관리비 / 권리금 권리금: 시설권리금 협의
+        반경 500m 배후 주거 2,518세대·호 500m 내 42개 단지 확인
+        행정동 인구 / 교통 24,260명 괘법동 15,072세대 · 버스 10개
+        물건 기본 개요
+        도로명 주소 부산광역시 사상구 사상로238번길 14
+        실제 건축물 용도 1층 일반음식점
+        용도지역 / 지구단위 일반상업지역 / 지구단위계획구역
+        전용 / 계약면적 전용 57.00㎡ / 계약 57.00㎡
+        해당층 / 주차대수 1층 / 4층 / 주차 총 2대
+        사용승인일 / 주구조 1988-09-30 / 철근콘크리트구조
+        데이터 기반 추천 업종 TOP 3
+        TOP 1 일식 참치·사시미 전문점 또는 프리미엄 오뎅바  참치·사시미·오뎅바 (영업승계 가능)
+        TOP 2 퓨전 요리주점 / 수제맥주 전문점  퓨전 요리주점 (오피스텔 배후 2차 수요)
+        TOP 3 캐주얼 덮밥 및 캐주얼 일식당 (1인 셰프 레스토랑)  캐주얼 덮밥·일식
+        핵심 입지 및 상권 분석 요약
+        교통·입지 서부터미널(230m)·사상역(368m)·버스 10개소 인접 초역세권
+        배후·수요 1~2인 가구(세대당 1.61명)·500m 오피스텔 1,139호 밀집
+        동선 시너지 주간(병원 21·학원 10) + 야간(환승·배후) 1·2차 연계 수요
+        추천 전략 전용 57.00㎡ 무권리 점포 — 참치·요리주점·일식 적합
+        """
+        res = parse_commercial_proposal_text(sample_proposal)
+        self.assertEqual(res.get("location"), "부산광역시 사상구 괘법동")
+        self.assertFalse(res.get("is_sale"))
+        self.assertEqual(res.get("floor_info"), "1층 / 4층")
+        self.assertEqual(res.get("parking"), "총 2대")
+        self.assertEqual(res.get("structure"), "철근콘크리트구조")
+        self.assertEqual(res.get("approval_date"), "1988년 09월 30일")
+        self.assertIn("2,518세대", res.get("comm_lease_top_badge", ""))
+        self.assertIn("일반음식점", res.get("comm_lease_cp_top", ""))
+        self.assertIn("괘법동 1층", res.get("comm_lease_main_title", ""))
+        self.assertIn("17.2평", res.get("comm_lease_spec1", ""))
+        self.assertIn("3,000만 / 월세 150만", res.get("comm_lease_spec1", ""))
+        self.assertIn("추천 :", res.get("comm_lease_spec2", ""))
+        self.assertIn("일식", res.get("comm_lease_spec2", ""))
+        self.assertEqual(res.get("comm_lease_pin_bubble"), "배후 2,518세대!")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2213,3 +2213,310 @@ def parse_raw_script_document(raw_text: str) -> Tuple[str, Dict[str, Any]]:
             merged = merge_building_registers(t_data, e_data)
             return "건축물대장 스크립트", merged
 
+
+def _shorten_recommended_biz(raw: str) -> str:
+    """추천 업종 긴 설명을 썸네일 1줄에 깔끔하게 들어가는 짧은 업종명으로 정제합니다."""
+    s = re.sub(r"\([^)]*\)", "", str(raw or "")).strip()
+    s = re.split(r"(?:또는|및|/|—|-|\||:)", s)[0].strip()
+    s = re.sub(r"\s*(?:전문점|매장|창업|적합|추천)$", "", s).strip()
+    if len(s) > 12:
+        words = s.split()
+        if len(words) >= 2:
+            s = " ".join(words[:2])
+        if len(s) > 12:
+            s = s[:12].strip()
+    return s
+
+
+def parse_commercial_proposal_text(raw_text: str) -> Dict[str, Any]:
+    """
+    '상가 입지·상권 통합 브리핑' 등 고객제안서 PDF 텍스트를 분석하여
+    상가 썸네일(임차/매매) 문구 및 보조 스펙을 자동 생성합니다. (사진은 제외)
+    """
+    if not raw_text or not raw_text.strip():
+        return {}
+
+    text = raw_text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in text.split("\n") if ln.strip()]
+    joined = "\n".join(lines)
+    out: Dict[str, Any] = {}
+
+    # 1. 소재지 & 동명 추출 (지번주소 우선)
+    loc_m = re.search(
+        r"((?:서울특별시|부산광역시|대구광역시|인천광역시|광주광역시|대전광역시|울산광역시|세종특별자치시|"
+        r"경기도|강원특별자치도|강원도|충청북도|충청남도|전북특별자치도|전라북도|전라남도|경상북도|경상남도|제주특별자치도)\s+"
+        r"[가-힣]+(?:구|군|시)\s+[가-힣0-9]+(?:동\d*가|동|읍|면|가|리)(?:\s+\d+(?:-\d+)?)?)",
+        joined,
+    )
+    dong_name = ""
+    if loc_m:
+        full_loc = loc_m.group(1).strip()
+        out["location"] = format_location_dong_only(full_loc) or full_loc
+        dm = re.search(r"([가-힣0-9]+(?:동\d*가|동|읍|면|가|리))", out["location"])
+        if dm:
+            dong_name = dm.group(1)
+
+    # 2. 거래유형 및 금액 (임대 조건 보증금/월세 vs 매매 조건)
+    is_sale = False
+    price_compact = ""
+    price_full = ""
+    rent_m = re.search(
+        r"(?:임대\s*조건[^\n]*?[\n:\s]+)?([\d,]+억(?:\s*[\d,]+만)?원?|[\d,]+만원?)\s*/\s*([\d,]+만원?)",
+        joined,
+    )
+    sale_m = re.search(r"매매\s*(?:조건|가격|가)[^\n]*?[\n:\s]+([\d,]+억(?:\s*[\d,]+만)?원?|[\d,]+만원?)", joined)
+    if sale_m and not re.search(r"임대\s*조건|보증금\s*/\s*월세", joined):
+        is_sale = True
+        p_raw = sale_m.group(1).strip()
+        price_full = p_raw
+        price_compact = f"매매 {p_raw.replace('만원', '만').replace('원', '')}"
+    elif rent_m:
+        dep_raw = rent_m.group(1).strip()
+        mon_raw = rent_m.group(2).strip()
+        dep_s = dep_raw.replace("만원", "만").replace("원", "").strip()
+        mon_s = mon_raw.replace("만원", "만").replace("원", "").strip()
+        price_compact = f"보증금 {dep_s} / 월세 {mon_s}"
+        dep_f = dep_raw if "원" in dep_raw else (f"{dep_raw}원" if "만" in dep_raw else f"{dep_raw}만원")
+        mon_f = mon_raw if "원" in mon_raw else (f"{mon_raw}원" if "만" in mon_raw else f"{mon_raw}만원")
+        price_full = f"보증금 {dep_f} / 월세 {mon_f}"
+
+    out["is_sale"] = is_sale
+    if price_full:
+        out["price_text"] = price_full
+        out["trade_type"] = "매매" if is_sale else "월세"
+
+    # 3. 전용/계약면적 & 층수
+    exc_m2 = ""
+    con_m2 = ""
+    area_pair = re.search(r"전용\s*([\d,.]+)\s*㎡\s*[/·]\s*계약\s*([\d,.]+)\s*㎡", joined)
+    if area_pair:
+        exc_m2 = area_pair.group(1).replace(",", "")
+        con_m2 = area_pair.group(2).replace(",", "")
+    else:
+        exc_only = re.search(r"전용면적[^\d]*([\d,.]+)\s*㎡", joined) or re.search(r"전용\s*([\d,.]+)\s*㎡", joined)
+        if exc_only:
+            exc_m2 = exc_only.group(1).replace(",", "")
+        con_only = re.search(r"계약\s*([\d,.]+)\s*㎡", joined)
+        if con_only:
+            con_m2 = con_only.group(1).replace(",", "")
+
+    py_str = ""
+    if exc_m2:
+        out["area_exclusive"] = exc_m2
+        out["area_contract"] = con_m2 or exc_m2
+        try:
+            exc_f = float(exc_m2)
+            py_val = round(exc_f * 0.3025, 1)
+            exc_disp = f"{int(exc_f)}" if exc_f.is_integer() else f"{exc_f:.1f}"
+            py_str = f"전용 {py_val}평({exc_disp}㎡)"
+        except Exception:
+            py_str = f"전용 {exc_m2}㎡"
+
+    cur_fl = ""
+    tot_fl = ""
+    fl_m = re.search(r"(지하\s*\d+층|\d+층)\s*/\s*(?:지상\s*)?(\d+층)", joined)
+    if fl_m:
+        cur_fl = re.sub(r"\s+", "", fl_m.group(1))
+        tot_fl = fl_m.group(2)
+        out["floor_info"] = f"{cur_fl} / {tot_fl}"
+
+    # 4. 실제 건축물 용도 / 주차대수 / 사용승인일 / 주구조 / 용도지역·지구 / 권리금
+    buse_m = re.search(r"실제\s*건축물\s*용도\s*[:|]?\s*([^\n]+)", joined)
+    buse_short = ""
+    if buse_m:
+        raw_bu = buse_m.group(1).strip()
+        buse_short = re.sub(r"^(?:지하\s*\d+층|\d+층)\s*", "", raw_bu).strip()
+        if buse_short:
+            out["building_use"] = buse_short
+
+    pk_m = re.search(r"주차\s*총\s*([\d,]+)\s*대|총주차대수\s*[:|]?\s*([\d,]+)\s*대", joined)
+    if pk_m:
+        pk_n = pk_m.group(1) or pk_m.group(2)
+        out["parking"] = f"총 {pk_n}대"
+
+    app_m = re.search(r"사용승인일[^\n]*?(\d{4}[-.]\d{1,2}[-.]\d{1,2})", joined)
+    if app_m:
+        out["approval_date"] = _normalize_date_str(app_m.group(1))
+
+    st_val = _extract_structure_from_text(joined)
+    if st_val:
+        st_val = re.sub(r"^[\d.\-/\s]+", "", st_val).strip()
+        if st_val:
+            out["structure"] = st_val
+
+    zn_m = re.search(r"용도지역\s*/\s*지구단위\s*[:|]?\s*([^\n]+)", joined)
+    if zn_m:
+        zr, zd = separate_region_and_district(zn_m.group(1), "")
+        if zr:
+            out["zone_region"] = zr
+        if zd:
+            out["zone_district"] = zd
+
+    prem_text = ""
+    if re.search(r"무권리", joined):
+        prem_text = "무권리"
+    else:
+        pm = re.search(r"권리금\s*[:|]?\s*([^\n]+)", joined)
+        if pm:
+            pv = pm.group(1).strip()
+            if pv and pv not in ["-", "없음", "미기재"]:
+                prem_text = pv[:20]
+    if prem_text:
+        out["premium_fee"] = prem_text
+
+    # 5. 배후 주거 세대 / 오피스텔 / 교통·입지 / 배후·수요 / 동선 시너지 / 추천 전략
+    hh_m = re.search(r"배후\s*주거[^\d]*([\d,]+)\s*세대", joined)
+    hh_cnt = hh_m.group(1) if hh_m else ""
+
+    offi_m = re.search(r"오피스텔\s*([\d,]+)\s*호", joined)
+    offi_cnt = offi_m.group(1) if offi_m else ""
+
+    traffic_line = ""
+    tr_m = re.search(r"교통[·ㆍ.\s]*입지\s*[:|]?\s*([^\n]+)", joined)
+    if tr_m:
+        traffic_line = tr_m.group(1).strip()
+    else:
+        tr_fb = re.search(r"지하철\s+([가-힣0-9]+역[^\n·]*)", joined)
+        if tr_fb:
+            traffic_line = tr_fb.group(1).strip()
+
+    demand_line = ""
+    dm_m = re.search(r"배후[·ㆍ.\s]*수요\s*[:|]?\s*([^\n]+)", joined)
+    if dm_m:
+        demand_line = dm_m.group(1).strip()
+
+    synergy_line = ""
+    syn_m = re.search(r"동선\s*시너지\s*[:|]?\s*([^\n]+)", joined)
+    if syn_m:
+        synergy_line = syn_m.group(1).strip()
+
+    # 6. 데이터 기반 추천 업종 TOP 1~3
+    top_biz_list: List[str] = []
+    for t_idx in (1, 2, 3):
+        tm = re.search(rf"TOP\s*{t_idx}\s+([^\n]+)", joined)
+        if tm:
+            raw_row = tm.group(1).strip()
+            # '업종명  사유(괄호...)' 형태에서 앞쪽 추천 업종명만 분리
+            biz_part = re.split(r"\s{2,}|\t|\(", raw_row)[0].strip()
+            short_b = _shorten_recommended_biz(biz_part)
+            if short_b and short_b not in top_biz_list:
+                top_biz_list.append(short_b)
+    if not top_biz_list:
+        strat_m = re.search(r"추천\s*전략[^\n]*?(?:—|-)\s*([^\n]+?)\s*적합", joined)
+        if strat_m:
+            for item in re.split(r"[·,/]", strat_m.group(1)):
+                item_c = item.strip()
+                if item_c and item_c not in top_biz_list:
+                    top_biz_list.append(item_c)
+    rec_summary = " · ".join(top_biz_list[:3])
+    if rec_summary:
+        out["recommended_use"] = rec_summary
+
+    # 7. 썸네일 문구 조합 (1080x1080 가독성 최적화)
+    # 7-1. 상단 배지 (교통/역세권 + 배후세대)
+    station_hits = re.findall(r"([가-힣0-9]+(?:역|터미널))", traffic_line or joined)
+    uniq_stations = []
+    for st_n in station_hits:
+        if st_n not in uniq_stations and len(st_n) <= 8:
+            uniq_stations.append(st_n)
+    loc_tag = "·".join(uniq_stations[:2]) if uniq_stations else (dong_name or "핵심상권")
+    if "초역세권" in joined:
+        loc_badge_left = f"{loc_tag} 초역세권"
+    elif "역세권" in joined:
+        loc_badge_left = f"{loc_tag} 역세권"
+    else:
+        loc_badge_left = f"{loc_tag} 핵심상권"
+
+    if hh_cnt:
+        top_badge = f"{loc_badge_left} · 배후 {hh_cnt}세대"
+    elif prem_text == "무권리":
+        top_badge = f"{loc_badge_left} · 무권리 추천"
+    else:
+        top_badge = f"{loc_badge_left} · 추천 매물"
+
+    # 7-2. 상단 강조 카피
+    cp_top_parts = []
+    if cur_fl and buse_short:
+        cp_top_parts.append(f"{cur_fl} {buse_short}")
+    elif cur_fl:
+        cp_top_parts.append(f"가시성 좋은 {cur_fl}")
+    elif buse_short:
+        cp_top_parts.append(buse_short)
+    if offi_cnt:
+        cp_top_parts.append(f"오피스텔 {offi_cnt}호 밀집")
+    elif hh_cnt:
+        cp_top_parts.append(f"배후 {hh_cnt}세대 상권")
+    elif prem_text == "무권리":
+        cp_top_parts.append("무권리 즉시입점")
+    cp_top = " · ".join(cp_top_parts) if cp_top_parts else f"{loc_tag} 유동인구 풍부!"
+
+    # 7-3. 메인 타이틀
+    fl_prefix = f"{cur_fl} " if cur_fl else ""
+    if is_sale:
+        main_title = f"{dong_name} {fl_prefix}알짜 상가 매매".strip()
+    else:
+        main_title = f"{dong_name} {fl_prefix}상가 임차".strip() if dong_name else f"{fl_prefix}추천 상가 임차".strip()
+
+    # 7-4. 하단 강조 카피
+    if synergy_line:
+        cp_bot = re.sub(r"\([^)]*\)", "", synergy_line).strip()
+        cp_bot = re.sub(r"\s+", " ", cp_bot)
+        if len(cp_bot) > 26:
+            cp_bot = cp_bot[:25].strip()
+    elif demand_line:
+        cp_bot = re.sub(r"\([^)]*\)", "", demand_line).strip()
+        if len(cp_bot) > 26:
+            cp_bot = cp_bot[:25].strip()
+    elif prem_text == "무권리":
+        cp_bot = "무권리 바로 영업 가능한 특급 자리!"
+    else:
+        cp_bot = "즉시 영업 가능 · 입지 최상 추천 매물"
+
+    # 7-5. 핀 말풍선
+    if hh_cnt:
+        pin_bubble = f"배후 {hh_cnt}세대!"
+    elif prem_text == "무권리":
+        pin_bubble = "무권리 추천!"
+    elif "초역세권" in joined:
+        pin_bubble = "초역세권 자리!"
+    else:
+        pin_bubble = "목 좋은 자리!"
+
+    # 7-6. 스펙 1행 / 2행
+    if py_str and price_compact:
+        spec1 = f"{py_str} | {price_compact}"
+    else:
+        spec1 = py_str or price_compact or ""
+
+    spec2 = f"추천 : {rec_summary}" if rec_summary else ""
+
+    out["comm_lease_top_badge"] = top_badge
+    out["comm_lease_cp_top"] = cp_top
+    out["comm_lease_main_title"] = main_title
+    out["comm_lease_cp_bot"] = cp_bot
+    out["comm_lease_pin_bubble"] = pin_bubble
+    if spec1:
+        out["comm_lease_spec1"] = spec1
+    if spec2:
+        out["comm_lease_spec2"] = spec2
+
+    # 매매 모드 대응 필드도 함께 생성
+    out["comm_sale_top_left"] = f"{dong_name} {loc_badge_left}".strip() if dong_name and dong_name not in loc_badge_left else loc_badge_left
+    out["comm_sale_top_right"] = f"배후 {hh_cnt}세대 상권" if hh_cnt else (buse_short or "핵심상권 수익형")
+    yield_m = re.search(r"수익률\s*[:|]?\s*([\d.]+%)", joined)
+    out["comm_sale_main_hl"] = f"확정 수익률 {yield_m.group(1)}" if yield_m else (price_compact or "핵심상권 상가 매매")
+    out["comm_sale_main_sub"] = main_title
+    sale_spec_parts = [p for p in [price_compact, py_str, out.get("floor_info", ""), f"추천: {rec_summary}" if rec_summary else ""] if p]
+    if sale_spec_parts:
+        out["comm_sale_price_spec"] = " | ".join(sale_spec_parts[:3])
+
+    return out
+
+
+def parse_commercial_proposal_pdf(pdf_file) -> Dict[str, Any]:
+    """고객제안서(상가 입지·상권 통합 브리핑) PDF에서 텍스트만 추출해 썸네일용 데이터를 생성합니다. (사진 제외)"""
+    raw_text = extract_text_from_pdf(pdf_file)
+    if not raw_text or not raw_text.strip():
+        return {}
+    return parse_commercial_proposal_text(raw_text)
+
