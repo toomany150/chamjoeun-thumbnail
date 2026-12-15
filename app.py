@@ -92,19 +92,20 @@ if not st.session_state.authenticated:
             """, unsafe_allow_html=True)
     st.stop()
 
-# 🛡️ [멀티탭 위젯 상태 영구 보존]
-# 활성 탭 1개만 렌더링할 때 비활성 탭의 위젯 키가 Streamlit 자동 정리에 의해 삭제되지 않도록
-# 매 실행 최상단에서 입력·크롤링·디자인 상태 키를 명시적으로 재할당하여 탭 이동 시 데이터 유실을 100% 차단합니다.
+# 🛡️ [멀티탭 위젯 상태 영구 보존 - Shadow Backup]
+# Streamlit의 _compact_state/_remove_stale_widgets는 비활성 탭의 위젯 키를 2회 이상 리런 시 자동 삭제합니다.
+# 위젯에 바인딩되지 않은 전용 백업 딕셔너리(_persisted_form_backup)에 매 실행 최상단에서 실시간 저장하고,
+# 삭제된 키를 위젯·기본값 초기화 전에 즉시 복원하여 탭을 몇 번 오가도 작성 내용이 100% 영구 보존됩니다.
 _PERSIST_PREFIXES = (
     "active_", "ad_", "comm_ad_", "comm_lease_", "comm_sale_", "comm_item_no", "comm_thumb_",
-    "comm_office_", "comm_assistant_", "comm_deal_", "comm_input_naver_",
+    "comm_office_", "comm_assistant_", "comm_deal_", "comm_input_naver_", "comm_custom_", "comm_poster_",
     "house_ad_", "house_item_no", "house_main_", "house_sub_", "house_feature_",
     "house_trade_", "house_price_", "house_spec", "house_show_", "house_footer_",
-    "house_office_", "house_assistant_", "house_deal_", "house_input_naver_", "house_thumb_",
+    "house_office_", "house_assistant_", "house_deal_", "house_input_naver_", "house_thumb_", "house_custom_", "house_poster_",
     "factory_ad_", "factory_item_no", "factory_main_", "factory_sub_", "factory_feature_",
     "factory_trade_", "factory_price_", "factory_spec", "factory_show_", "factory_footer_",
-    "factory_office_", "factory_assistant_", "factory_deal_", "factory_input_naver_", "factory_thumb_",
-    "apt_thumb_", "apt_deal_", "poster_", "item_no", "main_title", "sub_title", "feature_text",
+    "factory_office_", "factory_assistant_", "factory_deal_", "factory_input_naver_", "factory_thumb_", "factory_custom_", "factory_poster_",
+    "apt_thumb_", "apt_deal_", "apt_poster_", "poster_", "item_no", "main_title", "sub_title", "feature_text",
     "thumb_", "spec_line", "office_tel_input", "assistant_phone_input",
     "input_naver_", "quick_save_", "storage_input_", "img_conv_main_",
     "sold_text", "sold_bg_color", "sold_text_color", "sold_opacity", "sold_scale",
@@ -112,14 +113,39 @@ _PERSIST_PREFIXES = (
 _PERSIST_EXCLUDE_SUBSTRS = (
     "btn", "uploader", "_pdf", "_file", "_dl", "qsave", "picker_ui", "code_ui",
 )
+_form_backup = st.session_state.get("_persisted_form_backup")
+if not isinstance(_form_backup, dict):
+    _form_backup = {}
+    st.session_state["_persisted_form_backup"] = _form_backup
+
+# 1단계: 현재 살아있는 최신 입력값을 비위젯 백업 딕셔너리에 미러링
 for _pk in list(st.session_state.keys()):
     if _pk.startswith(_PERSIST_PREFIXES) and not any(ex in _pk for ex in _PERSIST_EXCLUDE_SUBSTRS):
-        _pv = st.session_state[_pk]
+        try:
+            _pv = st.session_state[_pk]
+        except Exception:
+            continue
         if isinstance(_pv, (str, bool, int, float)):
-            try:
-                st.session_state[_pk] = _pv
-            except Exception:
-                pass
+            _form_backup[_pk] = _pv
+
+# 2단계: 탭 전환 중 Streamlit이 자동 삭제한 비활성 위젯 키를 백업에서 즉시 복원
+for _bk, _bv in list(_form_backup.items()):
+    if _bk not in st.session_state:
+        try:
+            st.session_state[_bk] = _bv
+        except Exception:
+            pass
+
+
+def _should_auto_fuse(last_sig: str, art_val: str, pdf_part: str) -> bool:
+    """탭 이동으로 file_uploader가 비워졌을 때(NO_PDF) 이미 크롤링한 매물이 자동 재크롤링되어 수동 입력을 덮어쓰는 현상을 차단합니다."""
+    art_c = str(art_val or "").strip()
+    cur_sig = f"{art_c}|{pdf_part}" if (art_c or pdf_part != "NO_PDF") else ""
+    if not cur_sig or str(last_sig or "") == cur_sig:
+        return False
+    if pdf_part == "NO_PDF" and art_c and str(last_sig or "").startswith(f"{art_c}|"):
+        return False
+    return True
 
 from PIL import Image
 import subprocess
@@ -2289,6 +2315,13 @@ def safe_set_session_state(key: str, val: any):
     """위젯이 이미 화면에 렌더링된 이후 session_state를 변경할 때 발생하는 StreamlitWidgetAlreadyInstantiatedError 원천 방지"""
     try:
         st.session_state[key] = val
+    except Exception:
+        pass
+    try:
+        if isinstance(val, (str, bool, int, float)) and key.startswith(_PERSIST_PREFIXES) and not any(ex in key for ex in _PERSIST_EXCLUDE_SUBSTRS):
+            _fb = st.session_state.get("_persisted_form_backup")
+            if isinstance(_fb, dict):
+                _fb[key] = val
     except Exception:
         pass
 
@@ -5149,10 +5182,13 @@ def render_tab_apt_ad():
 
             # 매물번호만 입력하고 엔터를 치거나(공적장부 미첨부), PDF를 함께 올린 경우 모두 자동으로 크롤링(+대장 병합) 즉시 실행
             crawl_fuse_sig = ""
+            pdf_sig_part = "NO_PDF"
             if input_article_val.strip() and extract_article_number(input_article_val.strip()):
                 pdf_sig_part = "-".join([f"{f.name}_{f.size}" for f in up_crawl_bldg_doc]) if up_crawl_bldg_doc else "NO_PDF"
                 crawl_fuse_sig = f"{input_article_val.strip()}|{pdf_sig_part}"
-            auto_fuse_now = bool(crawl_fuse_sig and st.session_state.get("last_crawl_fuse_sig") != crawl_fuse_sig)
+            auto_fuse_now = bool(crawl_fuse_sig) and _should_auto_fuse(
+                st.session_state.get("last_crawl_fuse_sig", ""), input_article_val.strip(), pdf_sig_part
+            )
 
             if btn_do_crawl or auto_fuse_now:
                 if input_article_val.strip():
@@ -5873,8 +5909,11 @@ def render_tab_house_ad():
             type=["pdf"], accept_multiple_files=True, key="house_crawl_with_bldg_doc_pdf"
         )
         h_has_art = bool(h_art_val.strip() and extract_article_number(h_art_val.strip()))
-        h_fuse_sig = f"{h_art_val.strip()}|" + ("-".join([f"{f.name}_{f.size}" for f in up_h_docs]) if up_h_docs else "NO_PDF") if (h_has_art or up_h_docs) else ""
-        h_auto_now = bool(h_fuse_sig and st.session_state.get("last_house_fuse_sig") != h_fuse_sig)
+        h_pdf_part = "-".join([f"{f.name}_{f.size}" for f in up_h_docs]) if up_h_docs else "NO_PDF"
+        h_fuse_sig = f"{h_art_val.strip()}|{h_pdf_part}" if (h_has_art or up_h_docs) else ""
+        h_auto_now = bool(h_fuse_sig) and _should_auto_fuse(
+            st.session_state.get("last_house_fuse_sig", ""), h_art_val.strip() if h_has_art else "", h_pdf_part
+        )
         if btn_h_crawl or h_auto_now:
             c_h_data, d_h_data = {}, {}
             msg_parts = []
@@ -6141,10 +6180,13 @@ def render_tab_comm_ad():
 
             # 상가 매물번호만 입력해도(공적장부 미첨부 시) 매물번호 크롤링으로 즉시 자동 채움; PDF 첨부 시에는 동시 융합
             comm_fuse_sig = ""
+            comm_pdf_part = "NO_PDF"
             if comm_input_article_val.strip() and extract_article_number(comm_input_article_val.strip()):
                 comm_pdf_part = "-".join([f"{f.name}_{f.size}" for f in comm_crawl_bldg_doc]) if comm_crawl_bldg_doc else "NO_PDF"
                 comm_fuse_sig = f"{comm_input_article_val.strip()}|{comm_pdf_part}"
-            comm_auto_fuse_now = bool(comm_fuse_sig and st.session_state.get("last_comm_crawl_fuse_sig") != comm_fuse_sig)
+            comm_auto_fuse_now = bool(comm_fuse_sig) and _should_auto_fuse(
+                st.session_state.get("last_comm_crawl_fuse_sig", ""), comm_input_article_val.strip(), comm_pdf_part
+            )
 
             if btn_do_comm_crawl or comm_auto_fuse_now:
                 if comm_input_article_val.strip():
@@ -6749,8 +6791,11 @@ def render_tab_factory_ad():
             type=["pdf"], accept_multiple_files=True, key="factory_crawl_with_bldg_doc_pdf"
         )
         f_has_art = bool(f_art_val.strip() and extract_article_number(f_art_val.strip()))
-        f_fuse_sig = f"{f_art_val.strip()}|" + ("-".join([f"{f.name}_{f.size}" for f in up_f_docs]) if up_f_docs else "NO_PDF") if (f_has_art or up_f_docs) else ""
-        f_auto_now = bool(f_fuse_sig and st.session_state.get("last_factory_fuse_sig") != f_fuse_sig)
+        f_pdf_part = "-".join([f"{f.name}_{f.size}" for f in up_f_docs]) if up_f_docs else "NO_PDF"
+        f_fuse_sig = f"{f_art_val.strip()}|{f_pdf_part}" if (f_has_art or up_f_docs) else ""
+        f_auto_now = bool(f_fuse_sig) and _should_auto_fuse(
+            st.session_state.get("last_factory_fuse_sig", ""), f_art_val.strip() if f_has_art else "", f_pdf_part
+        )
         if btn_f_crawl or f_auto_now:
             c_f_data, d_f_data = {}, {}
             msg_parts = []
