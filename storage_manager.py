@@ -1049,22 +1049,20 @@ def build_3in1_bundle_zip(prop_type: str, session_state: Any, item_no: str = Non
                 is_sale = "매매" in str(session_state.get("comm_thumb_mode", ""))
                 if is_sale:
                     img = render_commercial_sale_thumbnail(
-                        top_left_badge=session_state.get("comm_sale_top_left", "추천 상가"),
-                        top_right_badge=session_state.get("comm_sale_top_right", ""),
-                        main_highlight=session_state.get("comm_sale_main_hl", ""),
+                        top_badge_left=session_state.get("comm_sale_top_left", "추천 상가"),
+                        top_badge_right=session_state.get("comm_sale_top_right", ""),
+                        main_highlight_title=session_state.get("comm_sale_main_hl", ""),
                         main_sub_title=session_state.get("comm_sale_main_sub", "특급 상권"),
-                        price_spec_badge=session_state.get("comm_sale_price_spec", ""),
-                        item_no=str(session_state.get("comm_item_no", "") or "").strip(),
+                        price_spec_text=session_state.get("comm_sale_price_spec", ""),
                     )
                 else:
                     img = render_commercial_lease_thumbnail(
-                        top_badge=session_state.get("comm_lease_top_badge", ""),
-                        copy_top=session_state.get("comm_lease_cp_top", ""),
+                        top_badge_text=session_state.get("comm_lease_top_badge", ""),
+                        catchphrase_top=session_state.get("comm_lease_cp_top", ""),
                         main_title=session_state.get("comm_lease_main_title", "상가 임대"),
-                        copy_bottom=session_state.get("comm_lease_cp_bot", ""),
-                        spec1=session_state.get("comm_lease_spec1", ""),
-                        spec2=session_state.get("comm_lease_spec2", ""),
-                        item_no=str(session_state.get("comm_item_no", "") or "").strip(),
+                        catchphrase_bot=session_state.get("comm_lease_cp_bot", ""),
+                        spec_line1=session_state.get("comm_lease_spec1", ""),
+                        spec_line2=session_state.get("comm_lease_spec2", ""),
                     )
             elif prop_type == "house":
                 img = render_thumbnail(

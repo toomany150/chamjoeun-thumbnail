@@ -184,7 +184,7 @@ class TestDocumentParser(unittest.TestCase):
 
         custom_cards = [
             ("해당층 / 총층", "2층 / 총 5층"),
-            ("공급 및 전용면적", "전용 57평(188.4㎡) / 계약 66평"),
+            ("공급 및 전용면적", "전용 188.4㎡ / 계약 218.2㎡"),
             ("추천업종", "대형카페 · 음식점 · 베이커리"),
             ("방향 (출입구 기준)", "남향 (주된 출입구 기준)")
         ]
@@ -714,11 +714,22 @@ class TestDocumentParser(unittest.TestCase):
         self.assertIn("2,518세대", res.get("comm_lease_top_badge", ""))
         self.assertIn("일반음식점", res.get("comm_lease_cp_top", ""))
         self.assertIn("괘법동 1층", res.get("comm_lease_main_title", ""))
-        self.assertIn("17.2평", res.get("comm_lease_spec1", ""))
+        self.assertIn("전용 57㎡", res.get("comm_lease_spec1", ""))
+        self.assertNotIn("평", res.get("comm_lease_spec1", ""))
         self.assertIn("3,000만 / 월세 150만", res.get("comm_lease_spec1", ""))
         self.assertIn("추천 :", res.get("comm_lease_spec2", ""))
         self.assertIn("일식", res.get("comm_lease_spec2", ""))
         self.assertEqual(res.get("comm_lease_pin_bubble"), "배후 2,518세대!")
+
+    def test_sanitize_area_to_m2(self):
+        from thumbnail_generator import sanitize_area_to_m2
+
+        self.assertEqual(sanitize_area_to_m2("전용 25평 | 보증금 3,000만 / 월 180만"), "전용 82.64㎡ | 보증금 3,000만 / 월 180만")
+        self.assertEqual(sanitize_area_to_m2("전용 17.2평(57㎡) | 보증금 3,000만"), "전용 57㎡ | 보증금 3,000만")
+        self.assertEqual(sanitize_area_to_m2("대지 660㎡ / 연면적 396㎡ (120평)"), "대지 660㎡ / 연면적 396㎡")
+        self.assertEqual(sanitize_area_to_m2("토지 면적 238.8㎡ (약 72.2평)"), "토지 면적 238.8㎡")
+        # 지명·일반명사('신평동', '구평동', '평면도')는 절대 변형되지 않아야 함
+        self.assertEqual(sanitize_area_to_m2("사하구 신평동 · 구평동 1층 평면도"), "사하구 신평동 · 구평동 1층 평면도")
 
 
 if __name__ == "__main__":

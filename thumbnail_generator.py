@@ -181,6 +181,58 @@ def draw_deal_done_badge(
     return Image.alpha_composite(res, badge_layer)
 
 
+_LEGAL_M2_ONLY_V1 = True
+
+
+def _format_m2_num(val: float) -> str:
+    if abs(val - round(val)) < 1e-6:
+        return f"{int(round(val)):,}"
+    s = f"{val:,.2f}".rstrip("0").rstrip(".")
+    return s
+
+
+def sanitize_area_to_m2(text: str) -> str:
+    """
+    공인중개사법·계량법 위반 방지를 위해 썸네일 및 창문부착용 A4 포스터 문구 내
+    모든 '평 / 평형' 단위 표기를 법정 계량단위(㎡)로 자동 정제·변환합니다.
+    (신평동·구평동·평면도 등 지명/일반명사는 절대 건드리지 않습니다.)
+    """
+    if not text or "평" not in str(text):
+        return text
+    s = str(text)
+    # 1) '17.2평(57㎡)' 또는 '17.2평 (57.0㎡)' -> '57㎡' / '57.0㎡'
+    s = re.sub(
+        r"(?:약\s*)?[\d,]+(?:\.\d+)?\s*평(?:형)?\s*\(\s*([\d,]+(?:\.\d+)?\s*㎡)\s*\)",
+        r"\1",
+        s,
+    )
+    # 2) '396㎡ (120평)' 또는 '238.8㎡ (약 72.2평)' -> '396㎡'
+    s = re.sub(
+        r"([\d,]+(?:\.\d+)?\s*㎡)\s*\(\s*(?:약\s*)?[\d,]+(?:\.\d+)?\s*평(?:형)?\s*\)",
+        r"\1",
+        s,
+    )
+
+    # 3) 단독 '25평', '34평형', '30평대' -> ㎡로 자동 환산 (1평 = 3.305785㎡)
+    def _conv_py(m: re.Match) -> str:
+        prefix = m.group(1) or ""
+        raw_n = m.group(2).replace(",", "")
+        suffix_dae = m.group(3) or ""
+        try:
+            py_f = float(raw_n)
+            m2_f = round(py_f * 3.305785, 2)
+            return f"{prefix}{_format_m2_num(m2_f)}㎡{suffix_dae}"
+        except Exception:
+            return m.group(0)
+
+    s = re.sub(
+        r"(?<![가-힣A-Za-z0-9])(약\s*)?([\d,]+(?:\.\d+)?)\s*평(?:형)?(대)?(?![가-힣])",
+        _conv_py,
+        s,
+    )
+    return s
+
+
 def render_thumbnail(
     bg_image=None,
     item_no: str = "No. APT001",
@@ -220,6 +272,12 @@ def render_thumbnail(
             "12월이사예정(협의)",
             "남동향 (채광 우수)"
         ]
+
+    main_title = sanitize_area_to_m2(main_title)
+    sub_title = sanitize_area_to_m2(sub_title)
+    feature_text = sanitize_area_to_m2(feature_text)
+    price_text = sanitize_area_to_m2(price_text)
+    spec_lines = [sanitize_area_to_m2(x) for x in spec_lines]
 
     W, H = 1080, 1080
     bottom_h = 80 if show_footer else 0
@@ -828,7 +886,7 @@ def render_commercial_lease_thumbnail(
     catchphrase_bot: str = "가시성 최고! 즉시 입점 가능",
     pin_bubble_text: str = "목 좋은 자리!",
     show_pin: bool = True,
-    spec_line1: str = "전용 25평 | 보증금 3,000만 / 월 180만",
+    spec_line1: str = "전용 82.64㎡ | 보증금 3,000만 / 월 180만",
     spec_line2: str = "추천 : 카페 · 음식점 · 판매점",
     bg_offset_x: int = 0,
     bg_offset_y: int = 0,
@@ -842,6 +900,25 @@ def render_commercial_lease_thumbnail(
     **kwargs
 ) -> Image.Image:
     """[상가 임차 썸네일] - 1080x1080 다크 골드 럭셔리 스타일"""
+    if "top_badge" in kwargs and kwargs["top_badge"]:
+        top_badge_text = kwargs["top_badge"]
+    if "copy_top" in kwargs and kwargs["copy_top"]:
+        catchphrase_top = kwargs["copy_top"]
+    if "copy_bottom" in kwargs and kwargs["copy_bottom"]:
+        catchphrase_bot = kwargs["copy_bottom"]
+    if "spec1" in kwargs and kwargs["spec1"]:
+        spec_line1 = kwargs["spec1"]
+    if "spec2" in kwargs and kwargs["spec2"]:
+        spec_line2 = kwargs["spec2"]
+
+    top_badge_text = sanitize_area_to_m2(top_badge_text)
+    catchphrase_top = sanitize_area_to_m2(catchphrase_top)
+    main_title = sanitize_area_to_m2(main_title)
+    catchphrase_bot = sanitize_area_to_m2(catchphrase_bot)
+    pin_bubble_text = sanitize_area_to_m2(pin_bubble_text)
+    spec_line1 = sanitize_area_to_m2(spec_line1)
+    spec_line2 = sanitize_area_to_m2(spec_line2)
+
     W, H = 1080, 1080
     canvas = Image.new("RGBA", (W, H), (0, 0, 0, 255))
 
@@ -1101,6 +1178,21 @@ def render_commercial_sale_thumbnail(
     **kwargs
 ) -> Image.Image:
     """[상가 매매 썸네일] - 1080x1080 더블 골드 프레임 & 수익률 하이라이트 스타일"""
+    if "top_left_badge" in kwargs and kwargs["top_left_badge"]:
+        top_badge_left = kwargs["top_left_badge"]
+    if "top_right_badge" in kwargs and kwargs["top_right_badge"]:
+        top_badge_right = kwargs["top_right_badge"]
+    if "main_highlight" in kwargs and kwargs["main_highlight"]:
+        main_highlight_title = kwargs["main_highlight"]
+    if "price_spec_badge" in kwargs and kwargs["price_spec_badge"]:
+        price_spec_text = kwargs["price_spec_badge"]
+
+    top_badge_left = sanitize_area_to_m2(top_badge_left)
+    top_badge_right = sanitize_area_to_m2(top_badge_right)
+    main_highlight_title = sanitize_area_to_m2(main_highlight_title)
+    main_sub_title = sanitize_area_to_m2(main_sub_title)
+    price_spec_text = sanitize_area_to_m2(price_spec_text)
+
     W, H = 1080, 1080
     canvas = Image.new("RGBA", (W, H), (0, 0, 0, 255))
 
@@ -1326,6 +1418,14 @@ def render_a4_window_poster(
     """
     W = 2480
     H = 3508
+    main_title = sanitize_area_to_m2(main_title)
+    sub_title = sanitize_area_to_m2(sub_title)
+    feature_text = sanitize_area_to_m2(feature_text)
+    price_text = sanitize_area_to_m2(price_text)
+    if spec_lines:
+        spec_lines = [sanitize_area_to_m2(x) for x in spec_lines]
+    if custom_cards:
+        custom_cards = [(sanitize_area_to_m2(lbl), sanitize_area_to_m2(val)) for lbl, val in custom_cards]
     canvas = Image.new("RGBA", (W, H), (255, 255, 255, 255))
     draw = ImageDraw.Draw(canvas)
 

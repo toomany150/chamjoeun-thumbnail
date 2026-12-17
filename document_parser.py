@@ -1788,11 +1788,7 @@ def parse_land_register(text: str) -> Dict[str, Any]:
         res["land_area"] = m2_str
         res["area_supply"] = m2_str
         res["area_exclusive"] = m2_str
-        try:
-            py = round(float(m2_str) * 0.3025, 1)
-            res["sub_title"] = f"토지 면적 {m2_str}㎡ (약 {py}평)"
-        except Exception:
-            pass
+        res["sub_title"] = f"토지 면적 {m2_str}㎡"
 
     jiga_match = re.search(r"(?:개별공시지가|공시지가)\s*[:|]?\s*([\d,]+)\s*원?", text)
     if jiga_match:
@@ -2306,9 +2302,8 @@ def parse_commercial_proposal_text(raw_text: str) -> Dict[str, Any]:
         out["area_contract"] = con_m2 or exc_m2
         try:
             exc_f = float(exc_m2)
-            py_val = round(exc_f * 0.3025, 1)
-            exc_disp = f"{int(exc_f)}" if exc_f.is_integer() else f"{exc_f:.1f}"
-            py_str = f"전용 {py_val}평({exc_disp}㎡)"
+            exc_disp = f"{int(exc_f)}" if exc_f.is_integer() else f"{exc_f:.2f}".rstrip("0").rstrip(".")
+            py_str = f"전용 {exc_disp}㎡"
         except Exception:
             py_str = f"전용 {exc_m2}㎡"
 

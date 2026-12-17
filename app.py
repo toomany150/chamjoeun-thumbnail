@@ -222,7 +222,8 @@ for _mod in (thumbnail_generator, property_ad_spec, commercial_ad_spec, document
             _prev_mt = getattr(_mod, "_loaded_file_mtime", None)
             _needs_reload = (_prev_mt is not None and _prev_mt != _mt)
             if _prev_mt is None:
-                if (_mod is document_parser and not hasattr(_mod, "parse_commercial_proposal_pdf")) or \
+                if (_mod is thumbnail_generator and not getattr(_mod, "_LEGAL_M2_ONLY_V1", False)) or \
+                   (_mod is document_parser and not hasattr(_mod, "parse_commercial_proposal_pdf")) or \
                    (_mod is naver_crawler and not hasattr(_mod, "fetch_zoning_by_pnu")) or \
                    (_mod is property_ad_spec and (_mod.DEFAULT_SPEC.get("include_office_info") is not False or any(it.get("id") == "households" and it.get("title") != "총세대수" for it in getattr(_mod, "AD_SPEC_FIELDS", [])))) or \
                    (_mod is storage_manager and not getattr(_mod, "_BUNDLE_SNAPSHOT_FIX_V2", False)) or \
@@ -255,8 +256,32 @@ from thumbnail_generator import (
     render_commercial_sale_thumbnail,
     render_a4_window_poster,
     render_sold_overlay_image,
+    sanitize_area_to_m2,
     ASSETS_DIR
 )
+
+# 썸네일·창문부착용A4 세션에 기존 '평' 단위 문구가 남아있을 경우 법정 계량단위(㎡)로 즉시 자동 정제
+_M2_SANITIZE_PREFIXES = (
+    "comm_lease_", "comm_sale_", "poster_",
+    "house_spec", "house_feature_", "house_sub_",
+    "factory_spec", "factory_feature_", "factory_sub_",
+    "spec_line", "feature_text", "sub_title",
+)
+for _mk in list(st.session_state.keys()):
+    if _mk.startswith(_M2_SANITIZE_PREFIXES) and not any(ex in _mk for ex in _PERSIST_EXCLUDE_SUBSTRS):
+        _mv = st.session_state.get(_mk)
+        if isinstance(_mv, str) and "평" in _mv:
+            _cleaned_mv = sanitize_area_to_m2(_mv)
+            if _cleaned_mv != _mv:
+                try:
+                    st.session_state[_mk] = _cleaned_mv
+                except Exception:
+                    pass
+                _backup_set(_mk, _cleaned_mv)
+if isinstance(_form_backup, dict):
+    for _mk, _mv in list(_form_backup.items()):
+        if _mk.startswith(_M2_SANITIZE_PREFIXES) and isinstance(_mv, str) and "평" in _mv:
+            _form_backup[_mk] = sanitize_area_to_m2(_mv)
 from property_ad_spec import (
     DEFAULT_SPEC,
     SAMPLE_APT_SPEC,
@@ -2165,7 +2190,7 @@ if "comm_lease_pin_bubble" not in st.session_state:
 if "comm_lease_show_pin" not in st.session_state:
     st.session_state.comm_lease_show_pin = True
 if "comm_lease_spec1" not in st.session_state:
-    st.session_state.comm_lease_spec1 = "전용 25평 | 보증금 3,000만 / 월 180만"
+    st.session_state.comm_lease_spec1 = "전용 82.64㎡ | 보증금 3,000만 / 월 180만"
 if "comm_lease_spec2" not in st.session_state:
     st.session_state.comm_lease_spec2 = "추천 : 카페 · 음식점 · 판매점"
 if "comm_lease_show_footer" not in st.session_state:
@@ -2273,7 +2298,7 @@ if "factory_price_text" not in st.session_state:
 if "factory_spec1" not in st.session_state:
     st.session_state.factory_spec1 = "단층 공장 (층고 8m)"
 if "factory_spec2" not in st.session_state:
-    st.session_state.factory_spec2 = "대지 660㎡ / 연면적 396㎡ (120평)"
+    st.session_state.factory_spec2 = "대지 660㎡ / 연면적 396㎡"
 if "factory_spec3" not in st.session_state:
     st.session_state.factory_spec3 = "동력 150kW / 호이스트 5T"
 if "factory_spec4" not in st.session_state:
@@ -2309,7 +2334,7 @@ def apply_comm_preset(p_type):
         st.session_state.comm_lease_cp_bot = "가시성 최고! 즉시 입점 가능"
         st.session_state.comm_lease_pin_bubble = "목 좋은 자리!"
         st.session_state.comm_lease_show_pin = True
-        st.session_state.comm_lease_spec1 = "전용 25평 | 보증금 3,000만 / 월 180만"
+        st.session_state.comm_lease_spec1 = "전용 82.64㎡ | 보증금 3,000만 / 월 180만"
         st.session_state.comm_lease_spec2 = "추천 : 카페 · 음식점 · 판매점"
         for k, v in DEFAULT_COMMERCIAL_SPEC_LEASE.items():
             st.session_state[f"comm_ad_{k}"] = v
@@ -2616,9 +2641,12 @@ def _sync_comm_ad_to_thumb_poster():
     py_val = ""
     try:
         if exc:
-            py_val = f"전용 {round(float(exc.replace(',', '')) * 0.3025)}평"
+            exc_f = float(exc.replace(",", ""))
+            exc_disp = f"{int(exc_f)}" if exc_f.is_integer() else f"{exc_f:.2f}".rstrip("0").rstrip(".")
+            py_val = f"전용 {exc_disp}㎡"
     except Exception:
-        pass
+        if exc:
+            py_val = f"전용 {exc}㎡"
 
     pr = str(st.session_state.get("comm_ad_price_text", "") or "").strip()
     prem = str(st.session_state.get("comm_ad_premium_fee", "") or "").strip()
@@ -3029,9 +3057,12 @@ def apply_commercial_crawled_or_doc_data(data: dict, clean_previous: bool = True
     py_val = ""
     try:
         if data.get("area_exclusive"):
-            py_val = f"전용 {round(float(data['area_exclusive']) * 0.3025)}평"
+            exc_f = float(str(data["area_exclusive"]).replace(",", ""))
+            exc_disp = f"{int(exc_f)}" if exc_f.is_integer() else f"{exc_f:.2f}".rstrip("0").rstrip(".")
+            py_val = f"전용 {exc_disp}㎡"
     except Exception:
-        pass
+        if data.get("area_exclusive"):
+            py_val = f"전용 {data['area_exclusive']}㎡"
 
     m_tit_raw = data.get("main_title", "")
     loc_full = st.session_state.get("comm_ad_location", "") or data.get("location", "")
@@ -3746,7 +3777,7 @@ def render_tab_house_thumb():
                 st.session_state.house_item_no = ""
                 st.session_state.house_main_title = "사상 덕포동 단독주택"
                 st.session_state.house_sub_title = "햇살 가득 남향 코너 마당"
-                st.session_state.house_feature_text = "대지 58평 · 올리모델링 완료"
+                st.session_state.house_feature_text = "대지 192㎡ · 올리모델링 완료"
                 st.session_state.house_trade_type = "매매"
                 st.session_state.house_price_text = "3억 8천"
                 st.session_state.house_spec1 = "지상 2층 / 단독주택"
@@ -3859,7 +3890,7 @@ def render_tab_house_thumb():
         st.text_input("🏷️ 물건 번호", key="house_item_no")
         st.text_input("🏡 메인 타이틀 (주택명)", key="house_main_title")
         st.text_input("📍 서브 타이틀 (동/지역명)", key="house_sub_title")
-        st.text_input("✨ 매물 핵심 특징", key="house_feature_text", placeholder="직접 입력하세요 (예: 대지 45평 · 올리모델링 첫입주)")
+        st.text_input("✨ 매물 핵심 특징", key="house_feature_text", placeholder="직접 입력하세요 (예: 대지 148㎡ · 올리모델링 첫입주)")
 
         c_ht1, c_ht2 = st.columns([1, 1.3])
         with c_ht1:
@@ -4148,7 +4179,7 @@ def render_tab_factory_thumb():
                 st.session_state.factory_item_no = "No. F-001"
                 st.session_state.factory_main_title = "사상공단 1급 제조공장"
                 st.session_state.factory_sub_title = "대형 츄레라 진입 · 호이스트 5톤"
-                st.session_state.factory_feature_text = "대지 250평 · 동력 150kW 완비"
+                st.session_state.factory_feature_text = "대지 826㎡ · 동력 150kW 완비"
                 st.session_state.factory_trade_type = "매매"
                 st.session_state.factory_price_text = "18억 5천"
                 st.session_state.factory_spec1 = "일반공업지역 / 공장용지"
@@ -4178,7 +4209,7 @@ def render_tab_factory_thumb():
                 st.session_state.factory_trade_type = "월세"
                 st.session_state.factory_price_text = "보3,000/월250"
                 st.session_state.factory_spec1 = "제2종근생(제조업소/창고)"
-                st.session_state.factory_spec2 = "대지 660㎡ / 연면적 396㎡ (120평)"
+                st.session_state.factory_spec2 = "대지 660㎡ / 연면적 396㎡"
                 st.session_state.factory_spec3 = "층고 8m / 바닥 에폭시 완비"
                 st.session_state.factory_spec4 = "동력 30kW / 진입로 8m"
                 st.session_state.factory_spec5 = "단독 마당 · 주차 8대"
@@ -4370,7 +4401,7 @@ def sync_poster_to_thumbnail_comm_lease():
     p_title = st.session_state.get("poster_comm_l_title", st.session_state.get("comm_lease_main_title", "코너 상가 임차"))
     p_sub = st.session_state.get("poster_comm_l_sub", st.session_state.get("comm_lease_cp_top", "유동인구 1등! 대로변 1층"))
     p_feat = st.session_state.get("poster_comm_l_feat", st.session_state.get("comm_lease_top_badge", "사상역 초역세권 · 무권리 추천매물"))
-    p_price = st.session_state.get("poster_comm_l_price", st.session_state.get("comm_lease_spec1", "전용 25평 | 보증금 3,000만 / 월 180만"))
+    p_price = st.session_state.get("poster_comm_l_price", st.session_state.get("comm_lease_spec1", "전용 82.64㎡ | 보증금 3,000만 / 월 180만"))
 
     st.session_state.comm_lease_main_title = p_title
     st.session_state.comm_lease_cp_top = p_sub
@@ -4743,7 +4774,7 @@ def render_tab_comm_poster():
             st.session_state.get("comm_lease_main_title", "코너 상가 임차"),
             st.session_state.get("comm_lease_cp_top", "유동인구 1등! 대로변 1층"),
             st.session_state.get("comm_lease_top_badge", "사상역 초역세권 · 무권리 추천매물"),
-            st.session_state.get("comm_lease_spec1", "전용 25평 | 보증금 3,000만 / 월 180만")
+            st.session_state.get("comm_lease_spec1", "전용 82.64㎡ | 보증금 3,000만 / 월 180만")
         )
         if st.session_state.get("_last_comm_l_thumb_sig") != comm_l_thumb_sig or "poster_comm_l_title" not in st.session_state:
             st.session_state["poster_comm_l_title"] = comm_l_thumb_sig[0]
@@ -4781,7 +4812,7 @@ def render_tab_comm_poster():
                     catchphrase_bot=st.session_state.get("comm_lease_cp_bot", "가시성 최고! 즉시 입점 가능"),
                     pin_bubble_text=st.session_state.get("comm_lease_pin_bubble", "목 좋은 자리!"),
                     show_pin=st.session_state.get("comm_lease_show_pin", True),
-                    spec_line1=st.session_state.get("comm_lease_spec1", "전용 25평 | 보증금 3,000만 / 월 180만"),
+                    spec_line1=st.session_state.get("comm_lease_spec1", "전용 82.64㎡ | 보증금 3,000만 / 월 180만"),
                     spec_line2=st.session_state.get("comm_lease_spec2", "추천 : 카페 · 음식점 · 판매점")
                 )
             else:
@@ -4844,7 +4875,7 @@ def render_tab_comm_poster():
         comm_a4_sub = st.session_state.get("poster_comm_l_sub", st.session_state.get("comm_lease_cp_top", "유동인구 1등! 대로변 1층"))
         comm_a4_feature = st.session_state.get("poster_comm_l_feat", st.session_state.get("comm_lease_top_badge", "사상역 초역세권 · 무권리 추천매물"))
         comm_a4_trade = "임대"
-        comm_spec1 = st.session_state.get("poster_comm_l_price", st.session_state.get("comm_lease_spec1", "전용 25평 | 보증금 3,000만 / 월 180만"))
+        comm_spec1 = st.session_state.get("poster_comm_l_price", st.session_state.get("comm_lease_spec1", "전용 82.64㎡ | 보증금 3,000만 / 월 180만"))
         comm_a4_price = comm_spec1.split("|")[-1].strip() if "|" in comm_spec1 else comm_spec1
         comm_a4_specs = [
             comm_spec1,
@@ -4884,20 +4915,20 @@ def render_tab_comm_poster():
         try:
             exc_f = float(exc_m2.replace(",", ""))
             con_f = float(con_m2.replace(",", ""))
-            exc_py = round(exc_f * 0.3025, 1)
-            con_py = round(con_f * 0.3025, 1)
-            area_val = f"전용 {exc_py}평({exc_f:.1f}㎡) / 계약 {con_py}평"
+            exc_d = f"{int(exc_f)}" if exc_f.is_integer() else f"{exc_f:.2f}".rstrip("0").rstrip(".")
+            con_d = f"{int(con_f)}" if con_f.is_integer() else f"{con_f:.2f}".rstrip("0").rstrip(".")
+            area_val = f"전용 {exc_d}㎡ / 계약 {con_d}㎡"
         except Exception:
             area_val = f"전용 {exc_m2}㎡ / 계약 {con_m2}㎡"
     elif exc_m2:
         try:
             exc_f = float(exc_m2.replace(",", ""))
-            exc_py = round(exc_f * 0.3025, 1)
-            area_val = f"전용 {exc_py}평 ({exc_f:.1f}㎡)"
+            exc_d = f"{int(exc_f)}" if exc_f.is_integer() else f"{exc_f:.2f}".rstrip("0").rstrip(".")
+            area_val = f"전용 {exc_d}㎡"
         except Exception:
             area_val = f"전용 {exc_m2}㎡"
     else:
-        s1 = st.session_state.get("comm_lease_spec1", "")
+        s1 = sanitize_area_to_m2(st.session_state.get("comm_lease_spec1", ""))
         area_val = s1.split("|")[0].strip() if "|" in s1 else "전용 66.12㎡ / 계약 82.64㎡"
 
     recom_val = str(st.session_state.get("comm_ad_recommended_use", "")).strip()
