@@ -14,6 +14,8 @@ import tempfile
 import subprocess
 from typing import Dict, Any, Tuple, Optional, List
 
+_BLDG_REGISTER_PRIORITY_V2 = True
+
 # 무거운 PDF/OCR 라이브러리는 앱 초기 구동(로그인) 속도를 10배 이상 높이기 위해 실제 PDF 분석 시 지연 로딩(Lazy Import)합니다.
 pdfplumber = None
 pypdfium2 = None
@@ -526,12 +528,13 @@ def _sanitize_building_use(raw: str) -> str:
 
 
 def _sanitize_structure(raw: str) -> str:
-    """주구조 추출값에서 OCR 표 헤더('용도', '면적', '지붕' 등) 오인식을 원천 차단합니다."""
+    """주구조 추출값에서 선행 날짜/슬래시 및 OCR 표 헤더('용도', '면적', '지붕' 등) 오인식을 원천 차단합니다."""
     if not raw:
         return ""
     s = re.split(r"\s{2,}", str(raw).strip())[0].strip()
+    s = re.sub(r"^[\d.\-/\s]+", "", s).strip()
     s = re.sub(r"\s+", " ", s).strip()
-    if not s or any(nk in s for nk in ["용도", "면적", "층별", "구분", "지붕", "높이", "대지"]):
+    if not s or any(nk in s for nk in ["용도", "면적", "층별", "구분", "지붕", "높이", "대지", "현관"]):
         return ""
     s_cond = s.replace(" ", "")
     valid_struct = [
@@ -550,51 +553,67 @@ def _sanitize_structure(raw: str) -> str:
 # 대한민국 건축물대장 법정 주구조 표준 목록 (구체적·긴 명칭 우선)
 COMMON_BUILDING_STRUCTURES = [
     "철골철근콘크리트구조", "철골철근콘크리트조",
-    "철근콘크리트벽식구조", "철근콘크리트라멘조",
+    "철근콘크리트벽식구조", "철근콘크리트벽식조", "철근콘크리트라멘조",
     "철근콘크리트구조", "철근콘크리트조",
     "철골콘크리트구조", "철골콘크리트조",
     "프리캐스트콘크리트구조", "프리캐스트콘크리트조",
-    "일반철골구조", "경량철골구조", "강파이프구조",
+    "기타철골철근콘크리트구조", "기타콘크리트구조",
+    "일반철골구조", "일반철골조",
+    "경량철골구조", "경량철골조",
+    "강파이프구조", "강파이프조",
+    "기타강구조", "스틸하우스조",
     "철골구조", "철골조",
     "시멘트벽돌구조", "시멘트벽돌조",
     "시멘트블록구조", "시멘트블록조",
+    "기타조적구조",
     "벽돌구조", "벽돌조",
     "연와구조", "연와조",
     "조적구조", "조적조",
     "블록구조", "블록조",
-    "일반목구조", "목구조", "목조",
+    "일반목구조", "일반목조", "목구조", "목조",
     "석구조", "석조",
     "철근콘크리트",
 ]
 
 
+def _find_earliest_structure(condensed_text: str) -> str:
+    """공백 제거 텍스트에서 가장 먼저 등장하는(동일 시작 위치면 가장 구체적인 긴 명칭) 표준 주구조를 반환합니다."""
+    if not condensed_text:
+        return ""
+    best_match = ""
+    best_pos = len(condensed_text) + 1
+    for cs in COMMON_BUILDING_STRUCTURES:
+        pos = condensed_text.find(cs)
+        if pos != -1:
+            if pos < best_pos or (pos == best_pos and len(cs) > len(best_match)):
+                best_pos = pos
+                best_match = cs
+    return best_match
+
+
 def _extract_structure_from_text(text: str) -> str:
-    """건축물대장(표제부/일반건축물대장)에서 주구조를 정밀 추출합니다. (세로 표·OCR 띄어쓰기 완벽 대응)"""
+    """건축물대장(표제부/일반건축물대장/전유부)에서 주구조를 정밀 추출합니다. (세로 표·OCR 띄어쓰기 완벽 대응)"""
     if not text:
         return ""
-    # 1. 같은 줄 직접 매칭 (예: 주구조: 철근콘크리트구조, 주구조 | 철근콘크리트조)
-    struct_match = re.search(r"(?:주구조|주\s*구조|구조)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text)
-    if struct_match:
-        cand = _sanitize_structure(clean_val(struct_match.group(1)))
+    # 1. 같은 줄 직접 매칭 (예: 주구조: 철근콘크리트구조, 주 구 조 | 철근콘크리트조; 현관구조 등은 배제)
+    for struct_m in re.finditer(r"(?<![현관내부지붕방화])(?:주\s*구\s*조|(?<![가-힣])구\s*조)\s*[:|]?\s*([^|\n\r]+?)" + NEXT_KW, text):
+        cand = _sanitize_structure(clean_val(struct_m.group(1)))
         if cand:
             return cand
 
-    # 2. 표 헤더(주구조) 바로 아래 1~4줄에서 구조 키워드 탐색
+    # 2. 표 헤더(주구조 / 전유부분 구조) 바로 아래 1~4줄에서 가장 먼저 등장하는 구조 탐색
     lines = text.split("\n")
     for idx, line in enumerate(lines):
-        if re.search(r"주\s*구\s*조", line):
+        if re.search(r"주\s*구\s*조", line) or (re.search(r"구\s*조", line) and re.search(r"용\s*도", line)):
             block = " ".join(lines[idx:min(len(lines), idx + 5)])
             block_cond = re.sub(r"\s+", "", block)
-            for cs in COMMON_BUILDING_STRUCTURES:
-                if cs in block_cond:
-                    return cs
+            earliest = _find_earliest_structure(block_cond)
+            if earliest:
+                return earliest
 
-    # 3. 전체 텍스트 공백 제거 후 표준 주구조 탐색 (긴 명칭 우선)
+    # 3. 전체 텍스트 공백 제거 후 표준 주구조 탐색
     text_cond = re.sub(r"\s+", "", text)
-    for cs in COMMON_BUILDING_STRUCTURES:
-        if cs in text_cond:
-            return cs
-    return ""
+    return _find_earliest_structure(text_cond)
 
 
 def _extract_building_use_from_text(text: str) -> str:
@@ -814,16 +833,17 @@ def extract_approval_date(text: str) -> Optional[str]:
     stop_section_kw = ["소유자현황", "변동사항", "전유부분"]
     lines = text.split("\n")
 
-    # 1. 같은 라인에 직접 키와 날짜가 매칭되는 경우 (예: 사용승인일자: 2018-06-15, 사용승인일 | 2018. 06. 15.)
+    # 1. 같은 라인에 직접 키와 날짜가 매칭되는 경우 (예: 사용승인일자: 2018-06-15, 사 용 승 인 일 | 2018. 06. 15.)
     for line in lines:
-        if any(sk in line for sk in skip_line_kw) and not any(k in line for k in ["사용승인", "사용 승인", "준공일", "준공인가"]):
+        line_nospace = line.replace(" ", "")
+        if any(sk in line_nospace for sk in skip_line_kw) and not any(k in line_nospace for k in ["사용승인", "준공일", "준공인가", "사용검사"]):
             continue
         if re.search(r"(?:사\s*용\s*승\s*인|준\s*공\s*일|준공인가|사용검사)", line):
-            # 헤더행만 있는 라인(예: 허가일 | 착공일 | 사용승인일)은 스킵
-            if any(h in line for h in ["허가일", "착공일"]) and not re.search(r"\d{4}", line):
+            # 헤더행만 있는 라인(예: 허 가 일 | 착 공 일 | 사 용 승 인 일)은 스킵
+            if any(h in line_nospace for h in ["허가일", "착공일"]) and not re.search(r"\d{4}", line):
                 continue
             m = re.search(
-                r"(?:사\s*용\s*승\s*인(?:\s*일(?:자)?)?|준\s*공\s*일(?:자)?|준공인가일|사용검사일)\s*[:|]?\s*" + date_pat,
+                r"(?:사\s*용\s*승\s*인(?:\s*일(?:\s*자)?)?|준\s*공\s*일(?:\s*자)?|준공인가일|사용검사일)\s*[:|]?\s*" + date_pat,
                 line
             )
             if m and _is_valid_approval_date(m.group(1)):
@@ -832,16 +852,16 @@ def extract_approval_date(text: str) -> Optional[str]:
     # 2. 표 형태 (헤더행에 '사용승인(일)'이 있고, 바로 아래 1~6줄 데이터행에 날짜들이 있는 경우)
     for idx, line in enumerate(lines):
         if re.search(r"(?:사\s*용\s*승\s*인|준\s*공\s*일|사\s*용\s*검\s*사)", line):
-            has_perm_or_start = any(h in line for h in ["허가일", "착공일", "허가", "착공"])
             for offset in range(1, 7):
                 if idx + offset >= len(lines):
                     break
                 next_line = lines[idx + offset].strip()
                 if not next_line:
                     continue
-                if any(st in next_line.replace(" ", "") for st in stop_section_kw):
+                next_nospace = next_line.replace(" ", "")
+                if any(st in next_nospace for st in stop_section_kw):
                     break
-                if any(sk in next_line for sk in skip_line_kw):
+                if any(sk in next_nospace for sk in skip_line_kw):
                     continue
                 found = [d for d in re.findall(date_pat, next_line) if _is_valid_approval_date(d)]
                 if not found:
@@ -849,8 +869,8 @@ def extract_approval_date(text: str) -> Optional[str]:
                 if len(found) >= 3:
                     # 허가일 | 착공일 | 사용승인일 순서의 3번째
                     return _normalize_date_str(found[2])
-                elif len(found) == 2 and has_perm_or_start:
-                    # 허가일/착공일 중 하나가 비어 있고 우측 끝이 사용승인일인 경우
+                elif len(found) == 2:
+                    # 허가일/착공일 중 하나가 비어 있고 우측 끝이 사용승인일인 경우 ('허 가 일' 띄어쓰기 헤더 포함)
                     return _normalize_date_str(found[-1])
                 elif len(found) == 1:
                     return _normalize_date_str(found[0])
@@ -870,6 +890,109 @@ def extract_approval_date(text: str) -> Optional[str]:
 
     # 주의: 문서 전체에서 무작정 3번째 날짜(all_dates[2])를 뽑으면 발급일/변동일/착공일을 오인식하므로 사용하지 않습니다.
     return None
+
+
+def _strip_non_parking_right_cols(line: str) -> str:
+    """정부24 표에서 '주차장' 우측 칸에 나란히 배치되는 '승강기(승용/비상용)' 열을 절단하여 승강기 대수 혼입을 원천 차단합니다."""
+    m = re.search(r"(?:승\s*강\s*기|엘리베이터|승\s*용\s*\d|비\s*상\s*용)", line)
+    if m:
+        return line[:m.start()].strip()
+    return line
+
+
+def _extract_parking_from_building_register(text: str) -> Tuple[str, bool]:
+    """
+    건축물대장(일반건축물대장 / 집합건축물대장 표제부·총괄표제부)에서 총주차대수를 정밀 추출합니다.
+    - 정부24/세움터 다중 행 구조('옥내기계식 / 옥내자주식' + 다음 줄 '옥외기계식 / 옥외자주식')의 대수를 정확히 합산합니다.
+    - 우측 '승강기(승용 1대 / 비상용 0대)' 열의 대수가 주차대수에 합산되는 오류를 원천 차단합니다.
+    - 공부상 주차장 항목이 명시적으로 '0대'인 경우 ('총 0대', True)를 반환하여 크롤링 추정치를 덮어쓸 수 있게 합니다.
+    """
+    if not text:
+        return "", False
+
+    # 1. 명시적 '옥내/옥외/인근 기계식/자주식 N대' 항목 전수 합산 (가장 정확, 다중 줄 완벽 대응)
+    slot_pattern = re.compile(
+        r"(옥\s*내\s*기\s*계\s*식|옥\s*내\s*자\s*주\s*식|옥\s*외\s*기\s*계\s*식|옥\s*외\s*자\s*주\s*식|인\s*근\s*기\s*계\s*식|인\s*근\s*자\s*주\s*식)"
+        r"\s*[:|]?\s*(\d[\d,]*)\s*대"
+    )
+    slot_matches = list(slot_pattern.finditer(text))
+    if slot_matches:
+        auto_cnt = 0
+        mech_cnt = 0
+        for sm in slot_matches:
+            kind = re.sub(r"\s+", "", sm.group(1))
+            cnt = int(sm.group(2).replace(",", ""))
+            if "자주식" in kind:
+                auto_cnt += cnt
+            else:
+                mech_cnt += cnt
+        total_cnt = auto_cnt + mech_cnt
+        # 별도 '총 N대'가 더 크게 명시되어 있으면 그 값을 존중
+        chong_m = re.search(r"(?:총\s*주\s*차\s*대\s*수|주\s*차\s*대\s*수)\s*[:|]?\s*(?:총\s*)?(\d[\d,]*)\s*대", text)
+        if chong_m:
+            total_cnt = max(total_cnt, int(chong_m.group(1).replace(",", "")))
+        if total_cnt == 0:
+            return "총 0대", True
+        suffix = ""
+        if auto_cnt > 0 and mech_cnt > 0:
+            suffix = f" (자주식 {auto_cnt:,}대, 기계식 {mech_cnt:,}대)"
+        elif auto_cnt > 0:
+            suffix = " (자주식)"
+        elif mech_cnt > 0:
+            suffix = " (기계식)"
+        return f"총 {total_cnt:,}대{suffix}", True
+
+    # 2. '주차장 / 총주차대수 / 주차대수' 섹션 블록 탐색 (헤더 아래 줄에 숫자가 오거나 단일 줄인 경우, '지하주차장' 바닥면적 행은 배제)
+    lines = text.split("\n")
+    stop_kw = ["허가일", "착공일", "사용승인", "건축물현황", "층별", "변동사항", "소유자", "전유부분", "특이사항", "비고"]
+    for idx, line in enumerate(lines):
+        if re.search(r"(?<![지하부설공영])(?:주\s*차\s*장|총\s*주\s*차\s*대\s*수|주\s*차\s*대\s*수)(?![가-힣])", line):
+            # '건축물현황' 층별 용도의 '주차장 120.5㎡' 오인식 방지: 면적 소수점만 있고 '대'/'옥내'/'옥외'가 없으면 스킵
+            block_lines = []
+            for off in range(0, 6):
+                if idx + off >= len(lines):
+                    break
+                raw_ln = lines[idx + off].strip()
+                if not raw_ln:
+                    continue
+                ln_nospace = raw_ln.replace(" ", "")
+                if off > 0 and any(sk in ln_nospace for sk in stop_kw) and not any(pk in ln_nospace for pk in ["옥내", "옥외", "자주식", "기계식", "주차"]):
+                    break
+                if off > 0 and re.match(r"^(?:승\s*강\s*기|엘리베이터)", raw_ln) and not any(pk in ln_nospace for pk in ["옥내", "옥외", "자주식", "기계식"]):
+                    break
+                stripped_ln = _strip_non_parking_right_cols(raw_ln)
+                if stripped_ln:
+                    block_lines.append(stripped_ln)
+
+            block_txt = " ".join(block_lines)
+            # 정수 + '대' (소수점 면적 뒤 오타 제외)
+            cnt_matches = [int(n.replace(",", "")) for n in re.findall(r"(?<![.\d])(\d[\d,]*)\s*대", block_txt)]
+            if cnt_matches:
+                chong_in_blk = re.search(r"(?:총|합계)\s*[:|]?\s*(\d[\d,]*)\s*대", block_txt)
+                if chong_in_blk:
+                    tot = int(chong_in_blk.group(1).replace(",", ""))
+                else:
+                    tot = sum(cnt_matches)
+                if tot == 0:
+                    return "총 0대", True
+                blk_nospace = block_txt.replace(" ", "")
+                sfx = ""
+                if "자주식" in blk_nospace and "기계식" not in blk_nospace:
+                    sfx = " (자주식)"
+                elif "기계식" in blk_nospace and "자주식" not in blk_nospace:
+                    sfx = " (기계식)"
+                return f"총 {tot:,}대{sfx}", True
+
+    # 3. 문서 내 '총 N대' 단독 패턴 폴백 (승강기 줄 제외)
+    for line in lines:
+        if any(ek in line.replace(" ", "") for ek in ["승강기", "엘리베이터", "승용", "비상용"]):
+            continue
+        p_alt = re.search(r"총\s*(\d[\d,]*)\s*대", line)
+        if p_alt:
+            alt_cnt = int(p_alt.group(1).replace(",", ""))
+            return f"총 {alt_cnt:,}대", True
+
+    return "", False
 
 
 def parse_building_register_title(text: str) -> Dict[str, Any]:
@@ -973,39 +1096,12 @@ def parse_building_register_title(text: str) -> Dict[str, Any]:
         else:
             res["floor_info"] = f"총 {high_fl}층"
 
-    # 3. 주차대수
-    park_match = re.search(r"(?:주차장|총주차대수|주차대수)\s*[:|]?\s*([^\n\r]+?)" + NEXT_KW, text)
-    if park_match:
-        p_raw = park_match.group(1).strip()
-        p_nums = re.findall(r"([\d,]+)\s*대", p_raw)
-        if p_nums:
-            int_nums = [int(n.replace(",", "")) for n in p_nums]
-            chong_m = re.search(r"총\s*([\d,]+)\s*대", p_raw)
-            if chong_m:
-                total_pk = chong_m.group(1).replace(",", "")
-            else:
-                total_pk = str(max(int_nums))
-            res["parking"] = f"총 {total_pk}대"
-            if "자주식" in p_raw:
-                res["parking"] += " (자주식)"
-            elif "기계식" in p_raw:
-                res["parking"] += " (기계식)"
-        else:
-            # '지하주차장 46.8719(㎡)' 같은 면적 소수점이 주차대수로 오인식되지 않도록 '대' 단위 정수만 허용
-            clean_pk = clean_val(p_raw)
-            if (
-                clean_pk
-                and "대" in clean_pk
-                and not re.search(r"\d+\.\d{2,}", clean_pk)
-                and not _is_header_noise(clean_pk)
-                and "승강기" not in clean_pk
-            ):
-                res["parking"] = clean_pk
-
-    if not res.get("parking"):
-        p_alt = re.search(r"총\s*([\d,]+)\s*대", text)
-        if p_alt:
-            res["parking"] = f"총 {p_alt.group(1)}대"
+    # 3. 주차대수 (정부24/세움터 다중 줄 '주차장: 옥내기계식/옥내자주식 + 다음줄 옥외기계식/옥외자주식' 합산 및 공부상 '0대' 정밀 추출)
+    pk_str, pk_from_reg = _extract_parking_from_building_register(text)
+    if pk_str:
+        res["parking"] = pk_str
+        if pk_from_reg:
+            res["parking_from_register"] = True
 
     # 4. 세대수 / 가구수 (정부24 '0호/0가구/192세대' 및 OCR 오인식 '08/0가구/192세대' 형식 포함)
     res["is_summary_title"] = ("총괄표제부" in text.replace(" ", ""))
@@ -1268,10 +1364,13 @@ def parse_building_register_exclusive(text: str) -> Dict[str, Any]:
         else:
             res["area_supply"] = f"{exclusive_area:.2f}"
 
-    # 3. 전유부 내 사용승인일 / 준공인가일 추출
+    # 3. 전유부 내 사용승인일 / 준공인가일 및 구조 추출
     app_date = extract_approval_date(text)
     if app_date:
         res["approval_date"] = app_date
+    excl_struct = _extract_structure_from_text(text)
+    if excl_struct:
+        res["structure"] = excl_struct
 
     # 4. 해당 층수 파싱
     current_fl = ""
@@ -1425,11 +1524,15 @@ def merge_building_registers(title_data: Dict[str, Any], exclusive_data: Dict[st
     elif exclusive_data.get("approval_date"):
         merged["approval_date"] = exclusive_data["approval_date"]
 
-    # 7. 주차대수 (표제부 우선)
+    # 7. 주차대수 (표제부 우선, 공부상 주차장 파싱 플래그 보존)
     if title_data.get("parking"):
         merged["parking"] = title_data["parking"]
+        if title_data.get("parking_from_register"):
+            merged["parking_from_register"] = True
     elif exclusive_data.get("parking"):
         merged["parking"] = exclusive_data["parking"]
+        if exclusive_data.get("parking_from_register"):
+            merged["parking_from_register"] = True
 
     # 8. 총 세대수 (표제부 우선)
     if title_data.get("households"):
@@ -1663,18 +1766,21 @@ def merge_crawled_and_document_data(crawled_data: Dict[str, Any], doc_data: Dict
         if doc_data.get("households"):
             merged["households"] = str(doc_data["households"]).strip()
 
-    # 9. 총주차대수: 건축물대장 최우선! (단 OCR 소수점 면적 '46.8719' 등 노이즈는 차단, 대장 미확인 시 매물번호 유지)
+    # 9. 총주차대수: 건축물대장 최우선! (공부상 0대인 경우에도 건축물대장 기준으로 '총 0대' 반영, 토지대장 '-' 노이즈만 차단)
     p_val = str(doc_data.get("parking") or "").strip()
+    p_from_reg = bool(doc_data.get("parking_from_register"))
     p_num_m = re.search(r"(\d[\d,]*)\s*대", p_val)
     p_cnt = int(p_num_m.group(1).replace(",", "")) if p_num_m else -1
     has_valid_doc_pk = bool(
         p_val
         and "대" in p_val
-        and p_cnt > 0
+        and (p_cnt > 0 or (p_cnt == 0 and p_from_reg))
         and not re.match(r"^\d+\.\d+$", p_val)
     )
     if has_valid_doc_pk:
         merged["parking"] = p_val
+        if p_from_reg:
+            merged["parking_from_register"] = True
     else:
         crawl_pk = str(merged.get("parking") or "").strip()
         crawl_pk_m = re.search(r"(\d[\d,]*)\s*대", crawl_pk)
@@ -1945,6 +2051,8 @@ def merge_building_and_land_documents(
             merged["floor_info"] = building_data["floor_info"]
         if building_data.get("parking") and building_data["parking"] != "-":
             merged["parking"] = building_data["parking"]
+            if building_data.get("parking_from_register"):
+                merged["parking_from_register"] = True
         if building_data.get("structure"):
             merged["structure"] = building_data["structure"]
         if building_data.get("elevator"):

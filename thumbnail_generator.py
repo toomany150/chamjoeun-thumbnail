@@ -13,6 +13,8 @@ import re
 import functools
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageOps, ImageColor
 
+_THUMB_DESIGN_MODE_V2 = True
+
 def _to_rgba(c, default=(244, 138, 38, 255)):
     if c is None:
         return default
@@ -325,26 +327,44 @@ def render_thumbnail(
 
     # 외부 디자인 프레임/오버레이 그래픽이 지정되어 있다면 합성
     if overlay_image:
-        try:
-            ov_pil = None
-            if isinstance(overlay_image, str):
-                base_dir = os.path.dirname(os.path.abspath(__file__))
-                ov_path = overlay_image if os.path.isabs(overlay_image) else os.path.join(base_dir, overlay_image)
-                if os.path.exists(ov_path):
-                    ov_pil = Image.open(ov_path).convert("RGBA")
-            elif hasattr(overlay_image, "convert"):
-                ov_pil = overlay_image.convert("RGBA")
-            
-            if ov_pil:
-                ov_resized = ov_pil.resize((W, H), Image.Resampling.LANCZOS)
-                res_img = Image.alpha_composite(res_img.convert("RGBA"), ov_resized)
-        except Exception:
-            pass
+        res_img = _apply_overlay_image(res_img, overlay_image, W, H)
 
     if deal_done:
         res_img = draw_deal_done_badge(res_img, badge_text=deal_text, badge_color=deal_color)
 
     return res_img
+
+
+def _apply_overlay_image(img: Image.Image, overlay_image, W: int = 1080, H: int = 1080) -> Image.Image:
+    """커스텀 디자인 모드에 등록된 프레임/오버레이 이미지를 안전하게 합성합니다."""
+    if not overlay_image:
+        return img
+    try:
+        ov_pil = None
+        if isinstance(overlay_image, str):
+            base_dir = os.path.dirname(os.path.abspath(__file__))
+            ov_path = overlay_image if os.path.isabs(overlay_image) else os.path.join(base_dir, overlay_image)
+            if os.path.exists(ov_path):
+                ov_pil = Image.open(ov_path).convert("RGBA")
+        elif hasattr(overlay_image, "convert"):
+            ov_pil = overlay_image.convert("RGBA")
+        if ov_pil:
+            ov_resized = ov_pil.resize((W, H), Image.Resampling.LANCZOS)
+            return Image.alpha_composite(img.convert("RGBA"), ov_resized).convert("RGB")
+    except Exception:
+        pass
+    return img
+
+
+def _readable_price_accent(accent_color: tuple, primary_color: tuple) -> tuple:
+    """밝은 카드 배경 위에서도 가격 텍스트가 테마 색감으로 선명하게 읽히도록 명도를 보정합니다."""
+    ac = _to_rgba(accent_color, primary_color)
+    r, g, b = ac[0], ac[1], ac[2]
+    lum = 0.299 * r + 0.587 * g + 0.114 * b
+    if lum > 155:
+        scale = 140.0 / max(lum, 1.0)
+        return (max(0, int(r * scale)), max(0, int(g * scale)), max(0, int(b * scale)), 255)
+    return (r, g, b, 255)
 
 def _render_side_split(
     bg_image, item_no, main_title, sub_title, feature_text, trade_type, price_text, spec_lines,
@@ -471,7 +491,8 @@ def _render_side_split(
     if clean_price:
         price_x = left_x + total_badge_w + 14
         font_price = get_font("NanumGothicExtraBold.ttf", 42 if is_compact else 46)
-        draw.text((price_x, badge_y + 3), clean_price, fill=(18, 20, 22, 255), font=font_price)
+        price_fill = _readable_price_accent(accent_color, primary_color)
+        draw.text((price_x, badge_y + 3), clean_price, fill=price_fill, font=font_price)
 
     # 7. 스펙 리스트 (동/층수 포함 최대 5개 유연 렌더링)
     default_icons = ["icon_building.png", "icon_area.png", "icon_bed.png", "icon_calendar.png", "icon_sun.png"]
@@ -512,7 +533,7 @@ def _render_side_split(
         draw.text((left_x + icon_box + 14, cur_y + 2), txt, fill=(22, 24, 27, 255), font=font_spec)
 
     # 8. 하단 고정 바 렌더링
-    _draw_footer(canvas, draw, W, H, bottom_h, content_h, footer_text=footer_text, show_footer=show_footer)
+    _draw_footer(canvas, draw, W, H, bottom_h, content_h, footer_text=footer_text, show_footer=show_footer, primary_color=primary_color)
 
     return canvas.convert("RGB")
 
@@ -668,8 +689,8 @@ def _render_top_panoramic(
     accent_color = _to_rgba(accent_color, (235, 94, 40, 255))
     card_bg = _to_rgba(card_bg, (246, 247, 249, 255))
 
-    # 프리미엄 웨이브 블루 모드 전용 고품질 렌더러 분기
-    if design_id == "blue_premium_wave" or tuple(primary_color[:3]) == (30, 80, 160):
+    # 프리미엄 웨이브 블루 모드 전용 고품질 렌더러 분기 (커스텀 디자인 ID는 고유 파노라마 테마로 렌더링)
+    if design_id == "blue_premium_wave" or (not design_id and tuple(primary_color[:3]) == (30, 80, 160)):
         try:
             return _render_premium_wave(
                 bg_image=bg_image,
@@ -786,7 +807,8 @@ def _render_top_panoramic(
 
     if clean_price:
         font_price = get_font("NanumGothicExtraBold.ttf", 44)
-        draw.text((left_x + total_badge_w + 14, badge_y + 3), clean_price, fill=(18, 20, 22, 255), font=font_price)
+        price_fill = _readable_price_accent(accent_color, primary_color)
+        draw.text((left_x + total_badge_w + 14, badge_y + 3), clean_price, fill=price_fill, font=font_price)
 
     # 우측 스펙 리스트 (동/층수 포함 최대 5개 스마트 렌더링)
     right_x = 555
@@ -828,16 +850,19 @@ def _render_top_panoramic(
         draw.text((right_x + icon_box + 12, cur_y + 1), txt, fill=(22, 24, 27, 255), font=font_spec)
 
     # 하단 바
-    _draw_footer(canvas, draw, W, H, bottom_h, content_h, footer_text=footer_text, show_footer=show_footer)
+    _draw_footer(canvas, draw, W, H, bottom_h, content_h, footer_text=footer_text, show_footer=show_footer, primary_color=primary_color)
 
     return canvas.convert("RGB")
 
-def _draw_footer(canvas, draw, W, H, bottom_h, content_h, footer_text: str = "", show_footer: bool = True):
-    """하단 검은색 띠지 (소공/직원 커스텀 및 표시/숨김 지원)"""
+def _draw_footer(canvas, draw, W, H, bottom_h, content_h, footer_text: str = "", show_footer: bool = True, primary_color: tuple = None):
+    """하단 검은색 띠지 (소공/직원 커스텀 및 표시/숨김, 디자인 포인트 라인 지원)"""
     if not show_footer:
         return
 
     draw.rectangle([0, content_h, W, H], fill=(35, 36, 40, 255))
+    if primary_color is not None:
+        pc = _to_rgba(primary_color, (244, 138, 38, 255))
+        draw.rectangle([0, content_h, W, content_h + 4], fill=pc)
     text_to_draw = footer_text.strip() if footer_text and footer_text.strip() else "참좋은공인중개사사무소  010-9667-4201"
     font_footer = get_font("NanumGothicBold.ttf", 30)
 
@@ -878,6 +903,291 @@ def draw_sparkle(draw, center_x, center_y, size=16, color=(255, 225, 120, 255)):
     draw.polygon(points, fill=color)
 
 
+def _fit_comm_font(font_name: str, base_size: int, text: str, max_w: int, min_size: int = 20) -> ImageFont.FreeTypeFont:
+    """텍스트가 카드 폭(max_w)을 넘지 않도록 폰트 크기를 자동 조절합니다."""
+    txt = (text or "").strip()
+    sz = base_size
+    while sz > min_size:
+        f = get_font(font_name, sz)
+        bb = f.getbbox(txt)
+        if (bb[2] - bb[0]) <= max_w:
+            return f
+        sz -= 2
+    return get_font(font_name, min_size)
+
+
+def _tint_rgba_icon(icon_rgba: Image.Image, target_rgb: tuple, is_gold_default: bool = True) -> Image.Image:
+    """디자인 모드가 골드가 아닐 때 핀/차트 아이콘의 색조를 선택된 테마 하이라이트 색상으로 자연스럽게 틴팅합니다."""
+    if is_gold_default or icon_rgba is None:
+        return icon_rgba
+    try:
+        r, g, b, a = icon_rgba.convert("RGBA").split()
+        gray = ImageOps.grayscale(icon_rgba)
+        tr, tg, tb = int(target_rgb[0]), int(target_rgb[1]), int(target_rgb[2])
+        dark_end = (max(0, tr // 4), max(0, tg // 4), max(0, tb // 4))
+        bright_end = (min(255, tr + (255 - tr) // 2), min(255, tg + (255 - tg) // 2), min(255, tb + (255 - tb) // 2))
+        colored = ImageOps.colorize(gray, black=dark_end, mid=(tr, tg, tb), white=bright_end).convert("RGB")
+        cr, cg, cb = colored.split()
+        return Image.merge("RGBA", (cr, cg, cb, a))
+    except Exception:
+        return icon_rgba
+
+
+def _resolve_comm_theme(primary_color=None, accent_color=None, card_bg=None, banner_bg=None, design_id: str = "") -> dict:
+    """상가 썸네일(임차/매매)에 선택된 디자인 모드를 반영하기 위한 동적 컬러 팔레트를 산출합니다."""
+    is_gold = (
+        design_id == "gold_luxury"
+        or (primary_color is None and not design_id)
+        or (design_id == "" and primary_color is not None and tuple(_to_rgba(primary_color)[:3]) == (218, 168, 68))
+    )
+    if is_gold:
+        return {
+            "is_gold": True,
+            "pri": (218, 168, 68, 255),
+            "pri_bright": (229, 175, 75, 255),
+            "pri_dim": (218, 168, 68, 160),
+            "pri_glow": (229, 169, 60, 110),
+            "hi_title": (245, 197, 66, 255),
+            "shadow_3d": (60, 42, 10, 220),
+            "sparkle": (255, 225, 130, 255),
+            "spec_hi": (244, 150, 48, 255),
+            "broker_hi": (235, 182, 75, 255),
+            "solid_badge_bg": (225, 175, 75, 255),
+            "solid_badge_fg": (18, 20, 24, 255),
+            "glass_bg": (18, 24, 38, 230),
+            "hero_bg": (20, 26, 36, 235),
+            "vignette_top": (12, 16, 24),
+            "vignette_bot": (10, 14, 22),
+            "footer_bg": (12, 16, 22, 255),
+            "card_bg": _to_rgba(card_bg, (250, 248, 243, 255)),
+        }
+
+    pc = _to_rgba(primary_color, (244, 138, 38, 255))
+    ac = _to_rgba(accent_color, pc)
+    bc = _to_rgba(banner_bg, pc)
+    cc = _to_rgba(card_bg, (246, 247, 249, 255))
+
+    pr, pg, pb = pc[0], pc[1], pc[2]
+    ar, ag, ab = ac[0], ac[1], ac[2]
+    br, bg_c, bb = bc[0], bc[1], bc[2]
+    lum = 0.299 * pr + 0.587 * pg + 0.114 * pb
+
+    # 모노크롬 블랙 등 어두운 테마에서도 테두리·타이틀이 다크 오버레이 위에서 선명하게 살아나도록 보정
+    if lum < 65:
+        line_rgb = (165, 180, 202)
+        hi_rgb = (232, 238, 248)
+        spec_rgb = (195, 210, 232)
+    elif lum < 145:
+        # 로열블루·사파이어·레드·에메랄드: 테두리는 원색+밝기 보강, 메인 타이틀은 고휘도 파스텔 틴트
+        line_rgb = (min(255, int(pr * 0.78 + 56)), min(255, int(pg * 0.78 + 56)), min(255, int(pb * 0.78 + 56)))
+        hi_rgb = (min(255, int(pr * 0.55 + 115)), min(255, int(pg * 0.55 + 115)), min(255, int(pb * 0.55 + 115)))
+        spec_rgb = (min(255, int(ar * 0.62 + 95)), min(255, int(ag * 0.62 + 95)), min(255, int(ab * 0.62 + 95)))
+    else:
+        # 시그니처 오렌지·커스텀 밝은 컬러
+        line_rgb = (pr, pg, pb)
+        hi_rgb = (min(255, int(pr * 0.75 + 64)), min(255, int(pg * 0.75 + 64)), min(255, int(pb * 0.75 + 64)))
+        spec_rgb = (min(255, int(pr * 0.85 + 38)), min(255, int(pg * 0.85 + 38)), min(255, int(pb * 0.85 + 38)))
+
+    sparkle_rgb = (min(255, hi_rgb[0] + 35), min(255, hi_rgb[1] + 35), min(255, hi_rgb[2] + 35))
+    solid_fg = (18, 20, 24, 255) if lum >= 165 else (255, 255, 255, 255)
+
+    return {
+        "is_gold": False,
+        "pri": (*line_rgb, 255),
+        "pri_bright": (*line_rgb, 245),
+        "pri_dim": (*line_rgb, 165),
+        "pri_glow": (*line_rgb, 120),
+        "hi_title": (*hi_rgb, 255),
+        "shadow_3d": (max(0, pr // 4), max(0, pg // 4), max(0, pb // 4), 225),
+        "sparkle": (*sparkle_rgb, 255),
+        "spec_hi": (*spec_rgb, 255),
+        "broker_hi": (*hi_rgb, 255),
+        "solid_badge_bg": (pr, pg, pb, 255),
+        "solid_badge_fg": solid_fg,
+        "glass_bg": (min(64, 12 + br // 5), min(68, 16 + bg_c // 5), min(82, 24 + bb // 5), 232),
+        "hero_bg": (min(66, 14 + br // 5), min(70, 18 + bg_c // 5), min(86, 26 + bb // 5), 236),
+        "vignette_top": (min(42, 10 + br // 7), min(46, 14 + bg_c // 7), min(58, 22 + bb // 7)),
+        "vignette_bot": (min(38, 8 + br // 8), min(42, 12 + bg_c // 8), min(54, 20 + bb // 8)),
+        "footer_bg": (min(52, 10 + br // 5), min(56, 14 + bg_c // 5), min(70, 20 + bb // 5), 255),
+        "card_bg": cc,
+        "raw_pri": pc,
+        "raw_acc": ac,
+    }
+
+
+def _render_commercial_side_split(
+    is_sale: bool,
+    bg_image,
+    theme: dict,
+    photo_ratio: float,
+    bg_offset_x: int,
+    bg_offset_y: int,
+    bg_zoom: float,
+    badge_primary: str,
+    badge_secondary: str,
+    line_top: str,
+    hero_title: str,
+    line_bot: str,
+    bubble_text: str,
+    spec_lines: list,
+    show_footer: bool,
+    office_name: str,
+    broker_title: str,
+    default_bg: str,
+) -> Image.Image:
+    """상가 썸네일 전용 사선 분할 레이아웃 (와이드 사선형 / 표준 5:5 사선형 지원)"""
+    W, H = 1080, 1080
+    footer_h = 90 if show_footer else 0
+    content_h = H - footer_h
+    canvas = Image.new("RGBA", (W, H), (18, 22, 30, 255))
+
+    # 1. 우측 현장 상가 사진 배치
+    bg_cropped = _load_bg_image(bg_image, W, content_h, bg_zoom, bg_offset_x, bg_offset_y, default_filename=default_bg)
+    canvas.paste(bg_cropped, (0, 0))
+
+    # 2. 사선 분할 좌표 계산
+    photo_ratio = max(0.45, min(0.76, float(photo_ratio or 0.68)))
+    card_base_w = int(W * (1.0 - photo_ratio))
+    x_top = card_base_w + 45
+    x_mid = card_base_w + 85
+    y_mid = 300
+    x_bot = card_base_w - 30
+    band_w = 24
+
+    band_color = theme.get("raw_pri", theme["pri"])
+    is_dark_card = theme.get("is_gold", False)
+    card_fill = (18, 23, 34, 248) if is_dark_card else theme["card_bg"]
+
+    wedge_draw = ImageDraw.Draw(canvas)
+    wedge_start = max(x_top + 150, int(W * 0.72))
+    wedge_draw.polygon([(wedge_start, 0), (W, 0), (W, 210)], fill=band_color)
+
+    poly_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    p_draw = ImageDraw.Draw(poly_layer)
+    p_draw.polygon(
+        [(x_top, 0), (x_mid, y_mid), (x_bot, content_h), (x_bot + band_w, content_h), (x_mid + band_w + 4, y_mid), (x_top + band_w, 0)],
+        fill=band_color
+    )
+    p_draw.polygon([(0, 0), (x_top, 0), (x_mid, y_mid), (x_bot, content_h), (0, content_h)], fill=card_fill)
+    canvas = Image.alpha_composite(canvas, poly_layer)
+    draw = ImageDraw.Draw(canvas)
+
+    is_compact = photo_ratio >= 0.60
+    left_x = 38 if is_compact else 50
+    max_text_w = max(250, min(x_top, x_mid) - left_x - 24)
+
+    fg_main = (255, 255, 255, 255) if is_dark_card else (18, 22, 28, 255)
+    fg_sub = (222, 232, 245, 255) if is_dark_card else (48, 56, 68, 255)
+    fg_hero = theme["hi_title"] if is_dark_card else _readable_price_accent(theme.get("raw_acc", band_color), band_color)
+
+    cur_y = 48
+    # 상단 배지
+    bp = (badge_primary or "").strip()
+    if bp:
+        f_bp = _fit_comm_font("NanumGothicExtraBold.ttf", 23 if is_compact else 25, bp, max_text_w - 28, 16)
+        bb = f_bp.getbbox(bp)
+        bw = min(max_text_w, (bb[2] - bb[0]) + 32)
+        bh = 46
+        draw.rounded_rectangle([left_x, cur_y, left_x + bw, cur_y + bh], radius=bh // 2, fill=theme["solid_badge_bg"])
+        draw.text((left_x + 16 - bb[0], cur_y + (bh - (bb[3] - bb[1])) // 2 - bb[1]), bp, fill=theme["solid_badge_fg"], font=f_bp)
+        cur_y += bh + 12
+
+    bs = (badge_secondary or "").strip()
+    if bs:
+        f_bs = _fit_comm_font("NanumGothicBold.ttf", 21 if is_compact else 23, bs, max_text_w - 24, 15)
+        bb2 = f_bs.getbbox(bs)
+        bw2 = min(max_text_w, (bb2[2] - bb2[0]) + 28)
+        bh2 = 40
+        draw.rounded_rectangle([left_x, cur_y, left_x + bw2, cur_y + bh2], radius=bh2 // 2, fill=theme["glass_bg"], outline=theme["pri"], width=2)
+        draw.text((left_x + 14 - bb2[0], cur_y + (bh2 - (bb2[3] - bb2[1])) // 2 - bb2[1]), bs, fill=(255, 255, 255, 255), font=f_bs)
+        cur_y += bh2 + 16
+    else:
+        cur_y += 14
+
+    # 상단 카피
+    lt = (line_top or "").strip()
+    if lt:
+        f_lt = _fit_comm_font("NanumGothicBold.ttf", 30 if is_compact else 34, lt, max_text_w, 18)
+        draw.text((left_x, cur_y), lt, fill=fg_main, font=f_lt)
+        cur_y += 50
+
+    # 메인 강조 타이틀
+    ht = (hero_title or "").strip()
+    if ht:
+        f_ht = _fit_comm_font("NanumGothicExtraBold.ttf", 46 if is_compact else 54, ht, max_text_w, 24)
+        if is_dark_card:
+            draw.text((left_x, cur_y + 3), ht, fill=(0, 0, 0, 210), font=f_ht)
+        draw.text((left_x, cur_y), ht, fill=fg_hero, font=f_ht)
+        cur_y += 72
+
+    # 서브 카피
+    lb = (line_bot or "").strip()
+    if lb:
+        f_lb = _fit_comm_font("NanumGothicBold.ttf", 28 if is_compact else 32, lb, max_text_w, 18)
+        draw.text((left_x, cur_y), lb, fill=fg_sub, font=f_lb)
+        cur_y += 52
+
+    # 말풍선 포인트
+    bub = (bubble_text or "").strip()
+    if bub:
+        f_bu = _fit_comm_font("NanumGothicExtraBold.ttf", 22, f"★ {bub}", max_text_w - 24, 15)
+        bb_u = f_bu.getbbox(f"★ {bub}")
+        uw = min(max_text_w, (bb_u[2] - bb_u[0]) + 28)
+        uh = 42
+        draw.rounded_rectangle([left_x, cur_y, left_x + uw, cur_y + uh], radius=10, fill=theme["glass_bg"], outline=theme["pri"], width=2)
+        draw.text((left_x + 14 - bb_u[0], cur_y + (uh - (bb_u[3] - bb_u[1])) // 2 - bb_u[1]), f"★ {bub}", fill=theme["hi_title"], font=f_bu)
+        cur_y += uh + 24
+
+    # 구분선
+    draw.line([(left_x, cur_y), (left_x + min(max_text_w, 340), cur_y)], fill=band_color, width=3)
+    cur_y += 24
+
+    # 스펙 라인 렌더링
+    flat_specs = []
+    for s_item in (spec_lines or []):
+        for seg in str(s_item or "").split("|"):
+            seg_c = seg.strip()
+            if seg_c:
+                flat_specs.append(seg_c)
+
+    for idx_s, sp_txt in enumerate(flat_specs[:5]):
+        f_sp = _fit_comm_font("NanumGothicExtraBold.ttf" if idx_s == 0 else "NanumGothicBold.ttf", 27 if is_compact else 30, f"• {sp_txt}", max_text_w, 16)
+        sp_color = fg_hero if idx_s == 0 else fg_main
+        draw.text((left_x, cur_y), f"• {sp_txt}", fill=sp_color, font=f_sp)
+        cur_y += 48
+
+    # 하단 풋터
+    if show_footer:
+        footer_y = content_h
+        draw.rectangle([(0, footer_y), (W, H)], fill=theme["footer_bg"])
+        draw.line([(0, footer_y), (W, footer_y)], fill=theme["pri"], width=3)
+
+        logo_path = os.path.join(ASSETS_DIR, "logo_gold_emblem.png")
+        if not os.path.exists(logo_path):
+            logo_path = os.path.join(ASSETS_DIR, "logo.png")
+        cur_lx = 50
+        if os.path.exists(logo_path):
+            try:
+                lg = Image.open(logo_path).convert("RGBA")
+                lg_h = 46
+                lg_w = int(lg.width * (lg_h / lg.height))
+                lg_resized = lg.resize((lg_w, lg_h), Image.Resampling.LANCZOS)
+                canvas.paste(lg_resized, (cur_lx, footer_y + (footer_h - lg_h) // 2), lg_resized)
+                cur_lx += lg_w + 14
+            except Exception:
+                pass
+        font_office = get_font("NanumGothicBold.ttf", 28)
+        draw.text((cur_lx, footer_y + 29), (office_name or "참좋은 공인중개사사무소").strip(), fill=(255, 255, 255, 255), font=font_office)
+
+        font_broker = get_font("NanumGothicExtraBold.ttf", 29)
+        broker_txt = (broker_title or "황금터잡이 신소장").strip()
+        b_box = font_broker.getbbox(broker_txt)
+        br_w = b_box[2] - b_box[0]
+        draw.text((W - 50 - br_w, footer_y + 28), broker_txt, fill=theme["broker_hi"], font=font_broker)
+
+    return canvas
+
+
 def render_commercial_lease_thumbnail(
     bg_image=None,
     top_badge_text: str = "사상역 초역세권 · 무권리 추천매물",
@@ -897,9 +1207,17 @@ def render_commercial_lease_thumbnail(
     deal_done: bool = False,
     deal_color: str = "#FF0101",
     deal_text: str = "거래완료",
+    primary_color=None,
+    accent_color=None,
+    card_bg=None,
+    banner_bg=None,
+    layout_mode: str = "top_panoramic",
+    photo_width_ratio: float = 0.68,
+    overlay_image=None,
+    design_id: str = "",
     **kwargs
 ) -> Image.Image:
-    """[상가 임차 썸네일] - 1080x1080 다크 골드 럭셔리 스타일"""
+    """[상가 임차 썸네일] - 1080x1080 디자인 모드 & 레이아웃 모드 완벽 지원"""
     if "top_badge" in kwargs and kwargs["top_badge"]:
         top_badge_text = kwargs["top_badge"]
     if "copy_top" in kwargs and kwargs["copy_top"]:
@@ -920,31 +1238,68 @@ def render_commercial_lease_thumbnail(
     spec_line2 = sanitize_area_to_m2(spec_line2)
 
     W, H = 1080, 1080
+    theme = _resolve_comm_theme(
+        primary_color=primary_color,
+        accent_color=accent_color,
+        card_bg=card_bg,
+        banner_bg=banner_bg,
+        design_id=design_id,
+    )
+
+    if layout_mode in ("side_wide", "side_standard"):
+        eff_ratio = photo_width_ratio if layout_mode == "side_wide" else 0.50
+        canvas = _render_commercial_side_split(
+            is_sale=False,
+            bg_image=bg_image,
+            theme=theme,
+            photo_ratio=eff_ratio,
+            bg_offset_x=bg_offset_x,
+            bg_offset_y=bg_offset_y,
+            bg_zoom=bg_zoom,
+            badge_primary=top_badge_text,
+            badge_secondary="",
+            line_top=catchphrase_top,
+            hero_title=main_title,
+            line_bot=catchphrase_bot,
+            bubble_text=(pin_bubble_text if show_pin else ""),
+            spec_lines=[spec_line1, spec_line2],
+            show_footer=show_footer,
+            office_name=office_name,
+            broker_title=broker_title,
+            default_bg="sample_comm_lease.jpg",
+        )
+        res_rgb = canvas.convert("RGB")
+        if overlay_image:
+            res_rgb = _apply_overlay_image(res_rgb, overlay_image, W, H)
+        if deal_done:
+            res_rgb = draw_deal_done_badge(res_rgb, badge_text=deal_text, badge_color=deal_color).convert("RGB")
+        return res_rgb
+
     canvas = Image.new("RGBA", (W, H), (0, 0, 0, 255))
 
     # 1. 배경 사진 로드 (기본: sample_comm_lease.jpg)
     bg_cropped = _load_bg_image(bg_image, W, H, bg_zoom, bg_offset_x, bg_offset_y, default_filename="sample_comm_lease.jpg")
     canvas.paste(bg_cropped, (0, 0))
 
-    # 2. 다크 비네트 & 그라데이션 오버레이 (상하 텍스트 가독성 극대화)
+    # 2. 다크 비네트 & 그라데이션 오버레이 (테마 틴트 반영)
     overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     ov_draw = ImageDraw.Draw(overlay)
+    vt_r, vt_g, vt_b = theme["vignette_top"]
+    vb_r, vb_g, vb_b = theme["vignette_bot"]
 
-    # 상단 어두운 그라데이션
     for y in range(0, 520):
         alpha = int(210 * (1.0 - (y / 520) ** 1.3))
-        ov_draw.line([(0, y), (W, y)], fill=(12, 16, 24, alpha))
+        ov_draw.line([(0, y), (W, y)], fill=(vt_r, vt_g, vt_b, alpha))
 
-    # 하단 어두운 그라데이션
     for y in range(540, H):
         ratio = (y - 540) / (H - 540)
         alpha = int(220 * (ratio ** 0.8))
-        ov_draw.line([(0, y), (W, y)], fill=(10, 14, 22, alpha))
+        ov_draw.line([(0, y), (W, y)], fill=(vb_r, vb_g, vb_b, alpha))
 
     canvas = Image.alpha_composite(canvas, overlay)
     draw = ImageDraw.Draw(canvas)
 
-    # 3. 상단 캡슐 뱃지
+    # 3. 상단 캡슐 뱃지 (디자인 모드 테마 색상 적용)
     clean_badge = (top_badge_text or "").strip()
     if clean_badge:
         font_badge = get_font("NanumGothicBold.ttf", 29)
@@ -958,25 +1313,24 @@ def render_commercial_lease_thumbnail(
         bx2 = bx1 + badge_w
         by2 = by1 + badge_h
 
-        # 은은한 외곽 골드 글로우
         glow_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         glow_draw = ImageDraw.Draw(glow_layer)
-        glow_draw.rounded_rectangle([bx1 - 3, by1 - 3, bx2 + 3, by2 + 3], radius=badge_h // 2 + 3, outline=(229, 169, 60, 100), width=3)
+        glow_draw.rounded_rectangle([bx1 - 3, by1 - 3, bx2 + 3, by2 + 3], radius=badge_h // 2 + 3, outline=theme["pri_glow"], width=3)
         glow_layer = glow_layer.filter(ImageFilter.GaussianBlur(3))
         canvas = Image.alpha_composite(canvas, glow_layer)
         draw = ImageDraw.Draw(canvas)
 
-        # 뱃지 배경 (다크 반투명 네이비)
         badge_bg = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         b_draw = ImageDraw.Draw(badge_bg)
-        b_draw.rounded_rectangle([bx1, by1, bx2, by2], radius=badge_h // 2, fill=(18, 22, 32, 220), outline=(229, 175, 75, 240), width=2)
+        b_fill = theme["glass_bg"] if theme["is_gold"] else (*theme["solid_badge_bg"][:3], 225)
+        b_fg = (255, 255, 255, 255) if theme["is_gold"] else theme["solid_badge_fg"]
+        b_draw.rounded_rectangle([bx1, by1, bx2, by2], radius=badge_h // 2, fill=b_fill, outline=theme["pri_bright"], width=2)
         canvas = Image.alpha_composite(canvas, badge_bg)
         draw = ImageDraw.Draw(canvas)
 
-        # 뱃지 텍스트
         tx = bx1 + (badge_w - bw) // 2 - bbox[0]
         ty = by1 + (badge_h - (bbox[3] - bbox[1])) // 2 - bbox[1]
-        draw.text((tx, ty), clean_badge, fill=(255, 255, 255, 255), font=font_badge)
+        draw.text((tx, ty), clean_badge, fill=b_fg, font=font_badge)
 
     # 4. 헤더 3줄 텍스트 (카피1 -> 메인 타이틀 -> 카피2)
     clean_cp_top = (catchphrase_top or "").strip()
@@ -997,15 +1351,12 @@ def render_commercial_lease_thumbnail(
         tx = (W - tw) // 2 - bbox[0]
         ty = 275
 
-        # 3D 그림자 레이어
         draw.text((tx, ty + 5), clean_main, fill=(0, 0, 0, 240), font=font_main)
-        draw.text((tx, ty + 3), clean_main, fill=(60, 42, 10, 220), font=font_main)
-        # 골드 본문 텍스트
-        draw.text((tx, ty), clean_main, fill=(245, 197, 66, 255), font=font_main)
+        draw.text((tx, ty + 3), clean_main, fill=theme["shadow_3d"], font=font_main)
+        draw.text((tx, ty), clean_main, fill=theme["hi_title"], font=font_main)
 
-        # 양쪽 반짝이 별
-        draw_sparkle(draw, tx - 28, ty + 25, size=20, color=(255, 225, 130, 255))
-        draw_sparkle(draw, tx + tw + 28, ty + 40, size=20, color=(255, 225, 130, 255))
+        draw_sparkle(draw, tx - 28, ty + 25, size=20, color=theme["sparkle"])
+        draw_sparkle(draw, tx + tw + 28, ty + 40, size=20, color=theme["sparkle"])
 
     clean_cp_bot = (catchphrase_bot or "").strip()
     if clean_cp_bot:
@@ -1017,19 +1368,19 @@ def render_commercial_lease_thumbnail(
         draw.text((tx, ty + 3), clean_cp_bot, fill=(0, 0, 0, 200), font=font_cp_bot)
         draw.text((tx, ty), clean_cp_bot, fill=(228, 242, 255, 255), font=font_cp_bot)
 
-    # 5. 중앙 골드 3D 핀 & 말풍선 배지
+    # 5. 중앙 3D 핀 & 말풍선 배지
     if show_pin:
         pin_path = os.path.join(ASSETS_DIR, "icon_gold_pin.png")
         if os.path.exists(pin_path):
             pin_img = Image.open(pin_path).convert("RGBA")
+            pin_img = _tint_rgba_icon(pin_img, theme["hi_title"], is_gold_default=theme["is_gold"])
             pin_h = 105
             pin_w = int(pin_img.width * (pin_h / pin_img.height))
             pin_resized = pin_img.resize((pin_w, pin_h), Image.Resampling.LANCZOS)
-            
+
             pin_x = (W - pin_w) // 2 + 15
             pin_y = 525
 
-            # 핀 그림자
             sh_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
             sh_draw = ImageDraw.Draw(sh_layer)
             sh_draw.ellipse([pin_x + 5, pin_y + pin_h - 10, pin_x + pin_w - 5, pin_y + pin_h + 8], fill=(0, 0, 0, 160))
@@ -1039,7 +1390,6 @@ def render_commercial_lease_thumbnail(
             canvas.paste(pin_resized, (pin_x, pin_y), pin_resized)
             draw = ImageDraw.Draw(canvas)
 
-            # "목 좋은 자리!" 말풍선 배지
             clean_bubble = (pin_bubble_text or "").strip()
             if clean_bubble:
                 font_bubble = get_font("NanumGothicBold.ttf", 22)
@@ -1052,11 +1402,11 @@ def render_commercial_lease_thumbnail(
 
                 bub_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
                 bub_draw = ImageDraw.Draw(bub_layer)
-                bub_draw.rounded_rectangle([bub_x, bub_y, bub_x + bub_w, bub_y + bub_h], radius=bub_h // 2, fill=(22, 28, 38, 230), outline=(225, 175, 75, 255), width=2)
+                bub_draw.rounded_rectangle([bub_x, bub_y, bub_x + bub_w, bub_y + bub_h], radius=bub_h // 2, fill=theme["glass_bg"], outline=theme["pri"], width=2)
                 tri_points = [(bub_x + bub_w - 6, bub_y + bub_h // 2 - 4), (bub_x + bub_w + 8, bub_y + bub_h // 2 + 6), (bub_x + bub_w - 12, bub_y + bub_h // 2 + 8)]
-                bub_draw.polygon(tri_points, fill=(22, 28, 38, 230))
-                bub_draw.line([(bub_x + bub_w - 6, bub_y + bub_h // 2 - 4), (bub_x + bub_w + 8, bub_y + bub_h // 2 + 6)], fill=(225, 175, 75, 255), width=2)
-                bub_draw.line([(bub_x + bub_w + 8, bub_y + bub_h // 2 + 6), (bub_x + bub_w - 12, bub_y + bub_h // 2 + 8)], fill=(225, 175, 75, 255), width=2)
+                bub_draw.polygon(tri_points, fill=theme["glass_bg"])
+                bub_draw.line([(bub_x + bub_w - 6, bub_y + bub_h // 2 - 4), (bub_x + bub_w + 8, bub_y + bub_h // 2 + 6)], fill=theme["pri"], width=2)
+                bub_draw.line([(bub_x + bub_w + 8, bub_y + bub_h // 2 + 6), (bub_x + bub_w - 12, bub_y + bub_h // 2 + 8)], fill=theme["pri"], width=2)
 
                 canvas = Image.alpha_composite(canvas, bub_layer)
                 draw = ImageDraw.Draw(canvas)
@@ -1065,7 +1415,7 @@ def render_commercial_lease_thumbnail(
                 bty = bub_y + (bub_h - (b_box[3] - b_box[1])) // 2 - b_box[1]
                 draw.text((btx, bty), clean_bubble, fill=(255, 255, 255, 255), font=font_bubble)
 
-    # 6. 스펙 카드 (Glassmorphism 다크 박스)
+    # 6. 스펙 카드 (Glassmorphism 테마 다크 박스)
     card_w = 800
     card_h = 185
     card_x1 = (W - card_w) // 2
@@ -1075,8 +1425,8 @@ def render_commercial_lease_thumbnail(
 
     card_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     cd_draw = ImageDraw.Draw(card_layer)
-    cd_draw.rounded_rectangle([card_x1, card_y1, card_x2, card_y2], radius=18, fill=(18, 24, 38, 230), outline=(218, 168, 68, 140), width=2)
-    cd_draw.line([(card_x1 + 25, card_y1 + 2), (card_x2 - 25, card_y1 + 2)], fill=(255, 255, 255, 90), width=1)
+    cd_draw.rounded_rectangle([card_x1, card_y1, card_x2, card_y2], radius=18, fill=theme["glass_bg"], outline=theme["pri_dim"], width=2)
+    cd_draw.line([(card_x1 + 25, card_y1 + 2), (card_x2 - 25, card_y1 + 2)], fill=(255, 255, 255, 95), width=1)
     canvas = Image.alpha_composite(canvas, card_layer)
     draw = ImageDraw.Draw(canvas)
 
@@ -1103,7 +1453,7 @@ def render_commercial_lease_thumbnail(
             sx = (W - tot_w) // 2
             sy = card_y1 + 42
 
-            draw.text((sx - bbox_l[0], sy), left_txt, fill=(244, 150, 48, 255), font=font_p1_bold)
+            draw.text((sx - bbox_l[0], sy), left_txt, fill=theme["spec_hi"], font=font_p1_bold)
             draw.text((sx + wl - bbox_d[0], sy), div_txt, fill=(170, 185, 205, 255), font=font_p1)
             draw.text((sx + wl + wd - bbox_r[0], sy), right_txt, fill=(255, 255, 255, 255), font=font_p1_bold)
         else:
@@ -1123,9 +1473,9 @@ def render_commercial_lease_thumbnail(
         footer_y = 985
         footer_h = 95
 
-        draw.rectangle([(0, footer_y), (W, H)], fill=(12, 16, 22, 255))
-        draw.line([(0, footer_y), (W, footer_y)], fill=(218, 168, 68, 255), width=2)
-        draw.line([(0, H - 3), (W, H - 3)], fill=(218, 168, 68, 180), width=2)
+        draw.rectangle([(0, footer_y), (W, H)], fill=theme["footer_bg"])
+        draw.line([(0, footer_y), (W, footer_y)], fill=theme["pri"], width=3)
+        draw.line([(0, H - 3), (W, H - 3)], fill=theme["pri_dim"], width=2)
 
         logo_path = os.path.join(ASSETS_DIR, "logo_gold_emblem.png")
         if not os.path.exists(logo_path):
@@ -1150,12 +1500,15 @@ def render_commercial_lease_thumbnail(
         broker_txt = (broker_title or "황금터잡이 신소장").strip()
         b_box = font_broker.getbbox(broker_txt)
         br_w = b_box[2] - b_box[0]
-        draw.text((W - 55 - br_w, footer_y + 31), broker_txt, fill=(235, 182, 75, 255), font=font_broker)
+        draw.text((W - 55 - br_w, footer_y + 31), broker_txt, fill=theme["broker_hi"], font=font_broker)
 
+    res_rgb = canvas.convert("RGB")
+    if overlay_image:
+        res_rgb = _apply_overlay_image(res_rgb, overlay_image, W, H)
     if deal_done:
-        canvas = draw_deal_done_badge(canvas, badge_text=deal_text, badge_color=deal_color)
+        res_rgb = draw_deal_done_badge(res_rgb, badge_text=deal_text, badge_color=deal_color).convert("RGB")
 
-    return canvas.convert("RGB")
+    return res_rgb
 
 
 def render_commercial_sale_thumbnail(
@@ -1175,9 +1528,17 @@ def render_commercial_sale_thumbnail(
     deal_done: bool = False,
     deal_color: str = "#FF0101",
     deal_text: str = "거래완료",
+    primary_color=None,
+    accent_color=None,
+    card_bg=None,
+    banner_bg=None,
+    layout_mode: str = "top_panoramic",
+    photo_width_ratio: float = 0.68,
+    overlay_image=None,
+    design_id: str = "",
     **kwargs
 ) -> Image.Image:
-    """[상가 매매 썸네일] - 1080x1080 더블 골드 프레임 & 수익률 하이라이트 스타일"""
+    """[상가 매매 썸네일] - 1080x1080 디자인 모드 & 레이아웃 모드 완벽 지원"""
     if "top_left_badge" in kwargs and kwargs["top_left_badge"]:
         top_badge_left = kwargs["top_left_badge"]
     if "top_right_badge" in kwargs and kwargs["top_right_badge"]:
@@ -1194,43 +1555,82 @@ def render_commercial_sale_thumbnail(
     price_spec_text = sanitize_area_to_m2(price_spec_text)
 
     W, H = 1080, 1080
+    theme = _resolve_comm_theme(
+        primary_color=primary_color,
+        accent_color=accent_color,
+        card_bg=card_bg,
+        banner_bg=banner_bg,
+        design_id=design_id,
+    )
+
+    if layout_mode in ("side_wide", "side_standard"):
+        eff_ratio = photo_width_ratio if layout_mode == "side_wide" else 0.50
+        canvas = _render_commercial_side_split(
+            is_sale=True,
+            bg_image=bg_image,
+            theme=theme,
+            photo_ratio=eff_ratio,
+            bg_offset_x=bg_offset_x,
+            bg_offset_y=bg_offset_y,
+            bg_zoom=bg_zoom,
+            badge_primary=top_badge_left,
+            badge_secondary=top_badge_right,
+            line_top="",
+            hero_title=main_highlight_title,
+            line_bot=main_sub_title,
+            bubble_text="",
+            spec_lines=[price_spec_text],
+            show_footer=show_footer,
+            office_name=office_name,
+            broker_title=broker_title,
+            default_bg="sample_comm_sale.jpg",
+        )
+        res_rgb = canvas.convert("RGB")
+        if overlay_image:
+            res_rgb = _apply_overlay_image(res_rgb, overlay_image, W, H)
+        if deal_done:
+            res_rgb = draw_deal_done_badge(res_rgb, badge_text=deal_text, badge_color=deal_color).convert("RGB")
+        return res_rgb
+
     canvas = Image.new("RGBA", (W, H), (0, 0, 0, 255))
 
     # 1. 배경 로드 (기본: sample_comm_sale.jpg)
     bg_cropped = _load_bg_image(bg_image, W, H, bg_zoom, bg_offset_x, bg_offset_y, default_filename="sample_comm_sale.jpg")
     canvas.paste(bg_cropped, (0, 0))
 
-    # 2. 배경 밸런싱 오버레이
+    # 2. 배경 밸런싱 오버레이 (테마 틴트 반영)
     overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     ov_draw = ImageDraw.Draw(overlay)
+    vt_r, vt_g, vt_b = theme["vignette_top"]
+    vb_r, vb_g, vb_b = theme["vignette_bot"]
     for y in range(0, 260):
         alpha = int(140 * (1.0 - (y / 260) ** 1.2))
-        ov_draw.line([(0, y), (W, y)], fill=(12, 16, 24, alpha))
+        ov_draw.line([(0, y), (W, y)], fill=(vt_r, vt_g, vt_b, alpha))
     for y in range(650, H):
         ratio = (y - 650) / (H - 650)
         alpha = int(180 * (ratio ** 0.8))
-        ov_draw.line([(0, y), (W, y)], fill=(12, 16, 24, alpha))
+        ov_draw.line([(0, y), (W, y)], fill=(vb_r, vb_g, vb_b, alpha))
     canvas = Image.alpha_composite(canvas, overlay)
     draw = ImageDraw.Draw(canvas)
 
-    # 3. 럭셔리 더블 골드 프레임 테두리 (외곽 34px, 내부 44px)
+    # 3. 더블 프레임 테두리 (선택된 디자인 모드 컬러 적용)
     frame_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     fr_draw = ImageDraw.Draw(frame_layer)
 
-    gold_color = (218, 168, 68, 255)
-    gold_dim = (218, 168, 68, 160)
+    frame_color = theme["pri"]
+    frame_dim = theme["pri_dim"]
 
-    fr_draw.rectangle([34, 34, W - 34, H - 34], outline=gold_color, width=3)
-    fr_draw.rectangle([44, 44, W - 44, H - 44], outline=gold_dim, width=2)
+    fr_draw.rectangle([34, 34, W - 34, H - 34], outline=frame_color, width=3)
+    fr_draw.rectangle([44, 44, W - 44, H - 44], outline=frame_dim, width=2)
 
     for cx in [34, W - 44]:
         for cy in [34, H - 44]:
-            fr_draw.rectangle([cx - 2, cy - 2, cx + 10, cy + 10], fill=gold_color)
+            fr_draw.rectangle([cx - 2, cy - 2, cx + 10, cy + 10], fill=frame_color)
 
     canvas = Image.alpha_composite(canvas, frame_layer)
     draw = ImageDraw.Draw(canvas)
 
-    # 4. 상단 좌측 분할 배지 (골드 블록 + 다크 블록)
+    # 4. 상단 좌측 분할 배지 (테마 포인트 블록 + 다크 블록)
     b_left = (top_badge_left or "").strip()
     b_right = (top_badge_right or "").strip()
 
@@ -1252,16 +1652,16 @@ def render_commercial_sale_thumbnail(
 
         cur_x = 75
         if b_left:
-            draw.rectangle([cur_x, badge_y, cur_x + bw_left, badge_y + badge_h], fill=(225, 175, 75, 255))
+            draw.rectangle([cur_x, badge_y, cur_x + bw_left, badge_y + badge_h], fill=theme["solid_badge_bg"])
             tx = cur_x + pad_x - bbox_l[0]
             ty = badge_y + (badge_h - (bbox_l[3] - bbox_l[1])) // 2 - bbox_l[1]
-            draw.text((tx, ty), b_left, fill=(18, 20, 24, 255), font=font_b1)
+            draw.text((tx, ty), b_left, fill=theme["solid_badge_fg"], font=font_b1)
             cur_x += bw_left
 
         if b_right:
             badge_dark = Image.new("RGBA", (W, H), (0, 0, 0, 0))
             bd_draw = ImageDraw.Draw(badge_dark)
-            bd_draw.rectangle([cur_x, badge_y, cur_x + bw_right, badge_y + badge_h], fill=(18, 22, 30, 225), outline=(218, 168, 68, 255), width=2)
+            bd_draw.rectangle([cur_x, badge_y, cur_x + bw_right, badge_y + badge_h], fill=theme["glass_bg"], outline=theme["pri"], width=2)
             canvas = Image.alpha_composite(canvas, badge_dark)
             draw = ImageDraw.Draw(canvas)
 
@@ -1269,11 +1669,12 @@ def render_commercial_sale_thumbnail(
             ty = badge_y + (badge_h - (bbox_r[3] - bbox_r[1])) // 2 - bbox_r[1]
             draw.text((tx, ty), b_right, fill=(255, 255, 255, 255), font=font_b2)
 
-    # 5. 상단 우측 골드 차트 아이콘
+    # 5. 상단 우측 차트 아이콘
     if show_chart_icon:
         chart_path = os.path.join(ASSETS_DIR, "icon_gold_chart.png")
         if os.path.exists(chart_path):
             ch_img = Image.open(chart_path).convert("RGBA")
+            ch_img = _tint_rgba_icon(ch_img, theme["hi_title"], is_gold_default=theme["is_gold"])
             ch_h = 85
             ch_w = int(ch_img.width * (ch_h / ch_img.height))
             ch_resized = ch_img.resize((ch_w, ch_h), Image.Resampling.LANCZOS)
@@ -1289,7 +1690,7 @@ def render_commercial_sale_thumbnail(
 
     hero_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     hr_draw = ImageDraw.Draw(hero_layer)
-    hr_draw.rectangle([box_x1, box_y1, box_x2, box_y2], fill=(20, 26, 36, 235))
+    hr_draw.rectangle([box_x1, box_y1, box_x2, box_y2], fill=theme["hero_bg"], outline=theme["pri_dim"], width=2)
     canvas = Image.alpha_composite(canvas, hero_layer)
     draw = ImageDraw.Draw(canvas)
 
@@ -1301,7 +1702,7 @@ def render_commercial_sale_thumbnail(
         tx = (W - tw) // 2 - bbox[0]
         ty = box_y1 + 35
         draw.text((tx, ty + 4), clean_hl, fill=(0, 0, 0, 230), font=font_hl)
-        draw.text((tx, ty), clean_hl, fill=(245, 197, 66, 255), font=font_hl)
+        draw.text((tx, ty), clean_hl, fill=theme["hi_title"], font=font_hl)
 
     clean_sub = (main_sub_title or "").strip()
     if clean_sub:
@@ -1325,9 +1726,9 @@ def render_commercial_sale_thumbnail(
 
         bar_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         br_draw = ImageDraw.Draw(bar_layer)
-        br_draw.rectangle([bar_x1, bar_y1, bar_x2, bar_y2], fill=(16, 20, 28, 230))
-        br_draw.line([(bar_x1, bar_y1), (bar_x2, bar_y1)], fill=(218, 168, 68, 255), width=2)
-        br_draw.line([(bar_x1, bar_y2), (bar_x2, bar_y2)], fill=(218, 168, 68, 255), width=2)
+        br_draw.rectangle([bar_x1, bar_y1, bar_x2, bar_y2], fill=theme["glass_bg"])
+        br_draw.line([(bar_x1, bar_y1), (bar_x2, bar_y1)], fill=theme["pri"], width=2)
+        br_draw.line([(bar_x1, bar_y2), (bar_x2, bar_y2)], fill=theme["pri"], width=2)
         canvas = Image.alpha_composite(canvas, bar_layer)
         draw = ImageDraw.Draw(canvas)
 
@@ -1343,7 +1744,7 @@ def render_commercial_sale_thumbnail(
         footer_y = 880
         footer_h = 85
 
-        draw.line([(60, footer_y), (W - 60, footer_y)], fill=(218, 168, 68, 255), width=2)
+        draw.line([(60, footer_y), (W - 60, footer_y)], fill=theme["pri"], width=2)
 
         logo_path = os.path.join(ASSETS_DIR, "logo_gold_emblem.png")
         if not os.path.exists(logo_path):
@@ -1368,12 +1769,15 @@ def render_commercial_sale_thumbnail(
         broker_txt = (broker_title or "황금터잡이 신소장").strip()
         b_box = font_broker.getbbox(broker_txt)
         br_w = b_box[2] - b_box[0]
-        draw.text((W - 75 - br_w, footer_y + 27), broker_txt, fill=(235, 182, 75, 255), font=font_broker)
+        draw.text((W - 75 - br_w, footer_y + 27), broker_txt, fill=theme["broker_hi"], font=font_broker)
 
+    res_rgb = canvas.convert("RGB")
+    if overlay_image:
+        res_rgb = _apply_overlay_image(res_rgb, overlay_image, W, H)
     if deal_done:
-        canvas = draw_deal_done_badge(canvas, badge_text=deal_text, badge_color=deal_color)
+        res_rgb = draw_deal_done_badge(res_rgb, badge_text=deal_text, badge_color=deal_color).convert("RGB")
 
-    return canvas.convert("RGB")
+    return res_rgb
 
 
 # ====================================================

@@ -1045,7 +1045,28 @@ def build_3in1_bundle_zip(prop_type: str, session_state: Any, item_no: str = Non
     else:
         try:
             from thumbnail_generator import render_thumbnail, render_commercial_lease_thumbnail, render_commercial_sale_thumbnail
+            from design_manager import get_design_by_name
+            _layout_map = {
+                "상하 파노라마형 (전경 극대화)": "top_panoramic",
+                "와이드 사선형 (실내 추천)": "side_wide",
+                "표준 사선형 (외관 5:5)": "side_standard",
+            }
             if prop_type == "comm":
+                _cd = get_design_by_name(session_state.get("comm_thumb_design_selector", "👑 럭셔리 다크 골드 (고급·수익형)"))
+                _cl = _layout_map.get(session_state.get("comm_thumb_layout_selector", ""), "top_panoramic")
+                _cr = float(session_state.get("comm_thumb_photo_width_slider", 68)) / 100.0
+                _cbg = session_state.get("saved_comm_uploaded_bg_bytes") or session_state.get("saved_comm_uploaded_bg")
+                _ckw = {
+                    "bg_image": _cbg,
+                    "primary_color": _cd["primary_color"],
+                    "accent_color": _cd["accent_color"],
+                    "card_bg": _cd.get("card_bg"),
+                    "banner_bg": _cd.get("banner_bg"),
+                    "overlay_image": _cd.get("overlay_image_path"),
+                    "design_id": _cd.get("id", ""),
+                    "layout_mode": _cl,
+                    "photo_width_ratio": _cr,
+                }
                 is_sale = "매매" in str(session_state.get("comm_thumb_mode", ""))
                 if is_sale:
                     img = render_commercial_sale_thumbnail(
@@ -1054,6 +1075,7 @@ def build_3in1_bundle_zip(prop_type: str, session_state: Any, item_no: str = Non
                         main_highlight_title=session_state.get("comm_sale_main_hl", ""),
                         main_sub_title=session_state.get("comm_sale_main_sub", "특급 상권"),
                         price_spec_text=session_state.get("comm_sale_price_spec", ""),
+                        **_ckw
                     )
                 else:
                     img = render_commercial_lease_thumbnail(
@@ -1063,33 +1085,70 @@ def build_3in1_bundle_zip(prop_type: str, session_state: Any, item_no: str = Non
                         catchphrase_bot=session_state.get("comm_lease_cp_bot", ""),
                         spec_line1=session_state.get("comm_lease_spec1", ""),
                         spec_line2=session_state.get("comm_lease_spec2", ""),
+                        **_ckw
                     )
             elif prop_type == "house":
+                _hd = get_design_by_name(session_state.get("house_thumb_design_selector", "🌲 클린 에메랄드 그린 (공장·토지)"))
+                _hl = _layout_map.get(session_state.get("house_thumb_layout_selector", ""), "top_panoramic")
+                _hr = float(session_state.get("house_thumb_photo_width_slider", 68)) / 100.0
                 img = render_thumbnail(
-                    item_no=session_state.get("house_item_no", f"No. {clean_no}"),
+                    bg_image=session_state.get("saved_house_uploaded_bg"),
+                    item_no=session_state.get("house_item_no", ""),
                     main_title=session_state.get("house_main_title", "주택 매물"),
                     sub_title=session_state.get("house_sub_title", ""),
                     feature_text=session_state.get("house_feature_text", ""),
                     trade_type=session_state.get("house_trade_type", "매매"),
-                    price_text=session_state.get("house_price_text", "")
+                    price_text=session_state.get("house_price_text", ""),
+                    spec_lines=[session_state.get(f"house_spec{i}", "") for i in range(1, 6)],
+                    layout_mode=_hl,
+                    photo_width_ratio=_hr,
+                    primary_color=_hd["primary_color"],
+                    accent_color=_hd["accent_color"],
+                    card_bg=_hd.get("card_bg"),
+                    overlay_image=_hd.get("overlay_image_path"),
+                    design_id=_hd.get("id", ""),
                 )
             elif prop_type == "factory":
+                _fd = get_design_by_name(session_state.get("factory_thumb_design_selector", "🌊 모던 사파이어 블루 (신축·세련)"))
+                _fl = _layout_map.get(session_state.get("factory_thumb_layout_selector", ""), "top_panoramic")
+                _fr = float(session_state.get("factory_thumb_photo_width_slider", 68)) / 100.0
                 img = render_thumbnail(
-                    item_no=session_state.get("factory_item_no", f"No. {clean_no}"),
+                    bg_image=session_state.get("saved_factory_uploaded_bg"),
+                    item_no=session_state.get("factory_item_no", ""),
                     main_title=session_state.get("factory_main_title", "공장/창고 매물"),
                     sub_title=session_state.get("factory_sub_title", ""),
                     feature_text=session_state.get("factory_feature_text", ""),
                     trade_type=session_state.get("factory_trade_type", "매매"),
-                    price_text=session_state.get("factory_price_text", "")
+                    price_text=session_state.get("factory_price_text", ""),
+                    spec_lines=[session_state.get(f"factory_spec{i}", "") for i in range(1, 6)],
+                    layout_mode=_fl,
+                    photo_width_ratio=_fr,
+                    primary_color=_fd["primary_color"],
+                    accent_color=_fd["accent_color"],
+                    card_bg=_fd.get("card_bg"),
+                    overlay_image=_fd.get("overlay_image_path"),
+                    design_id=_fd.get("id", ""),
                 )
             else:
+                _ad = get_design_by_name(session_state.get("apt_thumb_design_selector", "💎 프리미엄 웨이브 블루 (아파트 추천)"))
+                _al = _layout_map.get(session_state.get("apt_thumb_layout_selector", ""), "top_panoramic")
+                _ar = float(session_state.get("apt_thumb_photo_width_slider", 68)) / 100.0
                 img = render_thumbnail(
-                    item_no=session_state.get("item_no", f"No. {clean_no}"),
+                    bg_image=session_state.get("saved_apt_uploaded_bg_bytes") or session_state.get("saved_apt_uploaded_bg"),
+                    item_no=session_state.get("item_no", ""),
                     main_title=session_state.get("main_title", "사상 중흥S-클래스"),
                     sub_title=session_state.get("sub_title", ""),
                     feature_text=session_state.get("feature_text", ""),
                     trade_type=session_state.get("thumb_trade_type", "매매"),
-                    price_text=session_state.get("thumb_price_text", "")
+                    price_text=session_state.get("thumb_price_text", ""),
+                    spec_lines=[session_state.get(f"spec_line{i}", "") for i in range(1, 6)],
+                    layout_mode=_al,
+                    photo_width_ratio=_ar,
+                    primary_color=_ad["primary_color"],
+                    accent_color=_ad["accent_color"],
+                    card_bg=_ad.get("card_bg"),
+                    overlay_image=_ad.get("overlay_image_path"),
+                    design_id=_ad.get("id", ""),
                 )
             thumb_bytes = _pil_to_jpg_bytes(img)
         except Exception:

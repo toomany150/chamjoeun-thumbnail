@@ -222,8 +222,8 @@ for _mod in (thumbnail_generator, property_ad_spec, commercial_ad_spec, document
             _prev_mt = getattr(_mod, "_loaded_file_mtime", None)
             _needs_reload = (_prev_mt is not None and _prev_mt != _mt)
             if _prev_mt is None:
-                if (_mod is thumbnail_generator and not getattr(_mod, "_LEGAL_M2_ONLY_V1", False)) or \
-                   (_mod is document_parser and not hasattr(_mod, "parse_commercial_proposal_pdf")) or \
+                if (_mod is thumbnail_generator and (not getattr(_mod, "_LEGAL_M2_ONLY_V1", False) or not getattr(_mod, "_THUMB_DESIGN_MODE_V2", False))) or \
+                   (_mod is document_parser and (not hasattr(_mod, "parse_commercial_proposal_pdf") or not getattr(_mod, "_BLDG_REGISTER_PRIORITY_V2", False))) or \
                    (_mod is naver_crawler and not hasattr(_mod, "fetch_zoning_by_pnu")) or \
                    (_mod is property_ad_spec and (_mod.DEFAULT_SPEC.get("include_office_info") is not False or any(it.get("id") == "households" and it.get("title") != "총세대수" for it in getattr(_mod, "AD_SPEC_FIELDS", [])))) or \
                    (_mod is storage_manager and not getattr(_mod, "_BUNDLE_SNAPSHOT_FIX_V2", False)) or \
@@ -1655,6 +1655,10 @@ def render_design_and_layout_controls(key_prefix: str, default_design_name: str 
     def_idx = 0
     if default_design_name in design_names:
         def_idx = design_names.index(default_design_name)
+
+    sel_key = f"{key_prefix}_design_selector"
+    if sel_key in st.session_state and st.session_state[sel_key] not in design_names:
+        st.session_state[sel_key] = design_names[def_idx if def_idx < len(design_names) else 0]
     
     with col_dm:
         st.markdown("<b style='font-size:15px; color:#1E2022;'>🎨 디자인 모드</b> <span style='font-size:12px; color:#718096;'>(현장 사진 제외 테마/그래픽)</span>", unsafe_allow_html=True)
@@ -1666,7 +1670,7 @@ def render_design_and_layout_controls(key_prefix: str, default_design_name: str 
                 "디자인 모드 선택",
                 options=design_names,
                 index=def_idx if def_idx < len(design_names) else 0,
-                key=f"{key_prefix}_design_selector",
+                key=sel_key,
                 label_visibility="collapsed"
             )
         with c_del:
@@ -2795,10 +2799,12 @@ def apply_crawled_or_doc_data(data: dict, clean_previous: bool = True):
     elif clean_previous:
         safe_set_session_state("ad_households", "공부상 미기재")
 
-    # 총주차대수 (공부상 미기재 방어: 0대이거나 정보가 없으면 '공부상 미기재 (주차불가)' 또는 '공부상 미기재' 표기)
+    # 총주차대수 (건축물대장 공부상 '총 0대'는 대장 원본 그대로 반영, 미기재 시에만 '공부상 미기재' 안전 처리)
     if data.get("parking"):
         p_str = str(data["parking"]).strip()
-        if p_str in ["0대", "총 0대", "없음", "-"]:
+        if data.get("parking_from_register") and p_str != "-":
+            safe_set_session_state("ad_parking", p_str)
+        elif p_str in ["0대", "총 0대", "없음", "-"]:
             safe_set_session_state("ad_parking", "공부상 미기재 (주차불가)")
         else:
             safe_set_session_state("ad_parking", p_str)
@@ -2997,9 +3003,15 @@ def apply_commercial_crawled_or_doc_data(data: dict, clean_previous: bool = True
     elif clean_previous:
         safe_set_session_state("comm_ad_approval_date", "공부상 미기재")
 
-    # 11. 총주차대수 (건축물대장 기준 우선, 없으면 매물번호)
-    if data.get("parking") and str(data["parking"]).strip() not in ["-", "0대", "총 0대", "없음"]:
-        safe_set_session_state("comm_ad_parking", str(data["parking"]))
+    # 11. 총주차대수 (건축물대장 기준 최우선: 공부상 '총 0대'도 대장 기준으로 정확히 반영, 없으면 매물번호)
+    if data.get("parking"):
+        _pk_s = str(data["parking"]).strip()
+        if data.get("parking_from_register") and _pk_s != "-":
+            safe_set_session_state("comm_ad_parking", _pk_s)
+        elif _pk_s not in ["-", "0대", "총 0대", "없음"]:
+            safe_set_session_state("comm_ad_parking", _pk_s)
+        elif clean_previous:
+            safe_set_session_state("comm_ad_parking", "공부상 미기재 (주차불가)")
     elif clean_previous:
         safe_set_session_state("comm_ad_parking", "공부상 미기재 (주차불가)")
 
@@ -3010,9 +3022,10 @@ def apply_commercial_crawled_or_doc_data(data: dict, clean_previous: bool = True
         fmt_p = format_price_manwon(str(data["price_text"]), str(data.get("trade_type", "")))
         safe_set_session_state("comm_ad_price_text", fmt_p)
 
-    # 08. 권리금 유무: 매물번호 기준, 해당 내용 없으면 공란('')
-    prem_in = str(data.get("premium_fee") or "").strip()
-    safe_set_session_state("comm_ad_premium_fee", prem_in)
+    # 08. 권리금 유무: 매물번호 기준, 해당 내용 없으면 공란('') (단 공적서류 부분 보강 시에는 기존 입력 권리금 보존)
+    if clean_previous or "premium_fee" in data:
+        prem_in = str(data.get("premium_fee") or "").strip()
+        safe_set_session_state("comm_ad_premium_fee", prem_in)
 
     # 09. 방향 & 10. 입점가능일
     if data.get("direction"):
@@ -3826,7 +3839,7 @@ def render_tab_house_thumb():
             st.caption("👈 버튼을 누르면 추천 주택 예시가 즉시 채워집니다.")
 
         # 요구사항 1번: 디자인모드 및 레이아웃 모드
-        selected_design, layout_mode, photo_width_ratio = render_design_and_layout_controls("house_thumb", default_design_name="🌿 싱그러운 에메랄드 그린")
+        selected_design, layout_mode, photo_width_ratio = render_design_and_layout_controls("house_thumb", default_design_name="🌲 클린 에메랄드 그린 (공장·토지)")
 
         # 사진 업로드
         uploaded_house_bg = st.file_uploader(
@@ -4005,7 +4018,7 @@ def render_tab_comm_thumb():
             st.caption("👈 버튼을 누르면 추천 예시가 즉시 채워집니다.")
 
         # 요구사항 1번: 상가 디자인모드 및 레이아웃 모드
-        selected_comm_design, comm_layout_mode, comm_photo_ratio = render_design_and_layout_controls("comm_thumb", default_design_name="👑 럭셔리 골드 (상가·수익형)")
+        selected_comm_design, comm_layout_mode, comm_photo_ratio = render_design_and_layout_controls("comm_thumb", default_design_name="👑 럭셔리 다크 골드 (고급·수익형)")
 
         # 내가 찍어온 사진 업로드
         uploaded_comm_bg = st.file_uploader(
@@ -4033,7 +4046,17 @@ def render_tab_comm_thumb():
             with cz3:
                 comm_bg_offset_y = st.slider("사진 상하 이동 (px)", -450, 450, 0, 10, key="comm_bg_offset_y_slider")
 
-        # 실시간 고화질 렌더링
+        # 실시간 고화질 렌더링 (선택된 디자인 모드 & 레이아웃 모드 즉시 반영)
+        _comm_theme_kwargs = {
+            "primary_color": selected_comm_design["primary_color"],
+            "accent_color": selected_comm_design["accent_color"],
+            "card_bg": selected_comm_design.get("card_bg"),
+            "banner_bg": selected_comm_design.get("banner_bg"),
+            "overlay_image": selected_comm_design.get("overlay_image_path"),
+            "design_id": selected_comm_design.get("id", ""),
+            "layout_mode": comm_layout_mode,
+            "photo_width_ratio": comm_photo_ratio,
+        }
         with st.spinner("고화질 상가 썸네일 렌더링 중..."):
             if not is_sale_mode:
                 comm_thumb_img = render_commercial_lease_thumbnail(
@@ -4053,7 +4076,8 @@ def render_tab_comm_thumb():
                     office_name=st.session_state.comm_lease_office,
                     broker_title=st.session_state.comm_lease_broker,
                     deal_done=st.session_state.get("comm_deal_done", False),
-                    deal_color=st.session_state.get("comm_deal_color", "#FF0101")
+                    deal_color=st.session_state.get("comm_deal_color", "#FF0101"),
+                    **_comm_theme_kwargs
                 )
             else:
                 comm_thumb_img = render_commercial_sale_thumbnail(
@@ -4071,7 +4095,8 @@ def render_tab_comm_thumb():
                     office_name=st.session_state.comm_sale_office,
                     broker_title=st.session_state.comm_sale_broker,
                     deal_done=st.session_state.get("comm_deal_done", False),
-                    deal_color=st.session_state.get("comm_deal_color", "#FF0101")
+                    deal_color=st.session_state.get("comm_deal_color", "#FF0101"),
+                    **_comm_theme_kwargs
                 )
 
         st.session_state["saved_comm_thumb_img"] = comm_thumb_img
@@ -4230,7 +4255,7 @@ def render_tab_factory_thumb():
             st.caption("👈 버튼을 누르면 추천 공장/창고 예시가 즉시 채워집니다.")
 
         # 요구사항 1번: 디자인모드 및 레이아웃 모드
-        selected_design, layout_mode, photo_width_ratio = render_design_and_layout_controls("factory_thumb", default_design_name="💎 로열 사파이어 블루")
+        selected_design, layout_mode, photo_width_ratio = render_design_and_layout_controls("factory_thumb", default_design_name="🌊 모던 사파이어 블루 (신축·세련)")
 
         # 사진 업로드
         uploaded_factory_bg = st.file_uploader(
@@ -4800,9 +4825,27 @@ def render_tab_comm_poster():
     raw_comm_photo = st.session_state.get("saved_comm_uploaded_bg_bytes") or st.session_state.get("saved_comm_uploaded_bg")
     saved_comm_thumb = st.session_state.get("saved_comm_thumb_img")
 
-    # 만약 아직 썸네일이 렌더링된 적이 없다면 즉시 현재 설정으로 썸네일 자동 렌더링
+    # 만약 아직 썸네일이 렌더링된 적이 없다면 즉시 현재 디자인/레이아웃 설정으로 썸네일 자동 렌더링
     if saved_comm_thumb is None:
         try:
+            _p_comm_design = get_design_by_name(st.session_state.get("comm_thumb_design_selector", "👑 럭셔리 다크 골드 (고급·수익형)"))
+            _p_layout_map = {
+                "상하 파노라마형 (전경 극대화)": "top_panoramic",
+                "와이드 사선형 (실내 추천)": "side_wide",
+                "표준 사선형 (외관 5:5)": "side_standard",
+            }
+            _p_comm_layout = _p_layout_map.get(st.session_state.get("comm_thumb_layout_selector", ""), "top_panoramic")
+            _p_comm_ratio = float(st.session_state.get("comm_thumb_photo_width_slider", 68)) / 100.0
+            _p_theme_kw = {
+                "primary_color": _p_comm_design["primary_color"],
+                "accent_color": _p_comm_design["accent_color"],
+                "card_bg": _p_comm_design.get("card_bg"),
+                "banner_bg": _p_comm_design.get("banner_bg"),
+                "overlay_image": _p_comm_design.get("overlay_image_path"),
+                "design_id": _p_comm_design.get("id", ""),
+                "layout_mode": _p_comm_layout,
+                "photo_width_ratio": _p_comm_ratio,
+            }
             if not is_comm_sale:
                 saved_comm_thumb = render_commercial_lease_thumbnail(
                     bg_image=raw_comm_photo,
@@ -4813,7 +4856,8 @@ def render_tab_comm_poster():
                     pin_bubble_text=st.session_state.get("comm_lease_pin_bubble", "목 좋은 자리!"),
                     show_pin=st.session_state.get("comm_lease_show_pin", True),
                     spec_line1=st.session_state.get("comm_lease_spec1", "전용 82.64㎡ | 보증금 3,000만 / 월 180만"),
-                    spec_line2=st.session_state.get("comm_lease_spec2", "추천 : 카페 · 음식점 · 판매점")
+                    spec_line2=st.session_state.get("comm_lease_spec2", "추천 : 카페 · 음식점 · 판매점"),
+                    **_p_theme_kw
                 )
             else:
                 saved_comm_thumb = render_commercial_sale_thumbnail(
@@ -4822,7 +4866,8 @@ def render_tab_comm_poster():
                     top_badge_right=st.session_state.get("comm_sale_top_right", "우량 임차인 성업중"),
                     main_highlight_title=st.session_state.get("comm_sale_main_hl", "확정 수익률 6.8%"),
                     main_sub_title=st.session_state.get("comm_sale_main_sub", "안정적인 알짜 상가 매매"),
-                    price_spec_text=st.session_state.get("comm_sale_price_spec", "매매가 15억 | 보증금 8천 / 월수익 650만")
+                    price_spec_text=st.session_state.get("comm_sale_price_spec", "매매가 15억 | 보증금 8천 / 월수익 650만"),
+                    **_p_theme_kw
                 )
             st.session_state["saved_comm_thumb_img"] = saved_comm_thumb
         except Exception:
@@ -5313,6 +5358,73 @@ def render_tab_factory_poster():
             render_quick_save_bar(prop_type="factory", key_prefix="factory_poster_bottom")
 
 
+def _build_current_apt_snapshot() -> dict:
+    """화면에 이미 입력/크롤링된 실제 아파트 매물 정보(초기 예시 제외)를 스냅샷으로 수집합니다."""
+    is_default = (
+        st.session_state.get("ad_price_text") == DEFAULT_SPEC.get("price_text")
+        and st.session_state.get("ad_approval_date") == DEFAULT_SPEC.get("approval_date")
+    )
+    if is_default:
+        return {}
+    return {
+        "location": st.session_state.get("ad_location", ""),
+        "area_supply": st.session_state.get("ad_area_supply", ""),
+        "area_exclusive": st.session_state.get("ad_area_exclusive", ""),
+        "floor_info": st.session_state.get("ad_floor_info", ""),
+        "room_bath": st.session_state.get("ad_room_bath", ""),
+        "maintenance_fee": st.session_state.get("ad_maintenance_fee", ""),
+        "maintenance_detail": st.session_state.get("ad_maintenance_detail", ""),
+        "trade_type": st.session_state.get("ad_trade_type", ""),
+        "price_text": st.session_state.get("ad_price_text", ""),
+        "direction": st.session_state.get("ad_direction", ""),
+        "entrance_type": st.session_state.get("ad_entrance_type", ""),
+        "heating": st.session_state.get("ad_heating", ""),
+        "move_in_date": st.session_state.get("ad_move_in_date", ""),
+        "parking": st.session_state.get("ad_parking", ""),
+        "households": st.session_state.get("ad_households", ""),
+        "building_use": st.session_state.get("ad_building_use", ""),
+        "approval_date": st.session_state.get("ad_approval_date", ""),
+    }
+
+
+def _build_current_comm_snapshot() -> dict:
+    """화면에 이미 입력/크롤링된 실제 상가 매물 정보(초기 추천 예시 제외)를 스냅샷으로 수집합니다."""
+    def _non_sample(field_k: str) -> str:
+        cur = str(st.session_state.get(f"comm_ad_{field_k}", "") or "").strip()
+        samples = {
+            str(DEFAULT_COMMERCIAL_SPEC_LEASE.get(field_k, "") or "").strip(),
+            str(DEFAULT_COMMERCIAL_SPEC_SALE.get(field_k, "") or "").strip(),
+        }
+        samples.discard("")
+        return "" if cur in samples else cur
+
+    snap = {
+        "location": _non_sample("location"),
+        "area_exclusive": _non_sample("area_exclusive"),
+        "area_supply": _non_sample("area_contract"),
+        "area_contract": _non_sample("area_contract"),
+        "floor_info": _non_sample("floor_info"),
+        "trade_type": str(st.session_state.get("comm_ad_trade_type", "") or "").strip(),
+        "price_text": _non_sample("price_text"),
+        "premium_fee": _non_sample("premium_fee"),
+        "direction": _non_sample("direction"),
+        "move_in_date": _non_sample("move_in_date"),
+        "parking": _non_sample("parking"),
+        "building_use": _non_sample("building_use"),
+        "zone_region": _non_sample("zone_region"),
+        "zone_district": _non_sample("zone_district"),
+        "structure": _non_sample("structure"),
+        "approval_date": _non_sample("approval_date"),
+        "maintenance_fee": _non_sample("maintenance_fee"),
+        "maintenance_detail": _non_sample("maintenance_detail"),
+        "facility_info": _non_sample("facility_info"),
+        "restroom": _non_sample("restroom"),
+    }
+    if not any(snap.get(k) for k in ("price_text", "area_exclusive", "location", "building_use")):
+        return {}
+    return snap
+
+
 # ====================================================
 # [ 탭 2-1 ] 아파트 네이버 광고 & 중개대상물 표시 생성기
 # ====================================================
@@ -5541,25 +5653,10 @@ def render_tab_apt_ad():
                                             ):
                                                 final_clean_prev = True
                                 else:
-                                    # 매물번호 없이 PDF만 올린 경우:
-                                    # 1) 화면이 아직 기본 예시(6억 2,000만 원 / 2023년 07월 28일) 상태면 예시값 초기화
-                                    is_still_default_demo = (
-                                        st.session_state.get("ad_price_text") == DEFAULT_SPEC.get("price_text")
-                                        and st.session_state.get("ad_approval_date") == DEFAULT_SPEC.get("approval_date")
-                                    )
-                                    if is_still_default_demo:
+                                    cur_snap = _build_current_apt_snapshot()
+                                    if not cur_snap:
                                         final_clean_prev = True
                                     else:
-                                        # 2) 이미 크롤링된 실제 매물이 화면에 있다면 기존 매물과 안전 병합(주소/가격/사용승인일 보호)
-                                        cur_snap = {
-                                            "location": st.session_state.get("ad_location", ""),
-                                            "price_text": st.session_state.get("ad_price_text", ""),
-                                            "trade_type": st.session_state.get("ad_trade_type", ""),
-                                            "floor_info": st.session_state.get("ad_floor_info", ""),
-                                            "approval_date": st.session_state.get("ad_approval_date", ""),
-                                            "parking": st.session_state.get("ad_parking", ""),
-                                            "households": st.session_state.get("ad_households", ""),
-                                        }
                                         final_doc_payload = merge_crawled_and_document_data(cur_snap, doc_parsed_result)
                                         final_clean_prev = False
 
@@ -5628,22 +5725,12 @@ def render_tab_apt_ad():
                                             final_sp_payload = merge_crawled_and_document_data(c_data, doc_parsed_res_sp)
                                             final_sp_clean = True
                                             final_sp_msg = f"🎉 {c_msg} + 🏛️ [{doc_type_sp}] 스마트 융합 완료!"
-                                elif (
-                                    st.session_state.get("ad_price_text") == DEFAULT_SPEC.get("price_text")
-                                    and st.session_state.get("ad_approval_date") == DEFAULT_SPEC.get("approval_date")
-                                ):
-                                    final_sp_clean = True
                                 else:
-                                    cur_snap_sp = {
-                                        "location": st.session_state.get("ad_location", ""),
-                                        "price_text": st.session_state.get("ad_price_text", ""),
-                                        "trade_type": st.session_state.get("ad_trade_type", ""),
-                                        "floor_info": st.session_state.get("ad_floor_info", ""),
-                                        "approval_date": st.session_state.get("ad_approval_date", ""),
-                                        "parking": st.session_state.get("ad_parking", ""),
-                                        "households": st.session_state.get("ad_households", ""),
-                                    }
-                                    final_sp_payload = merge_crawled_and_document_data(cur_snap_sp, doc_parsed_res_sp)
+                                    cur_snap_sp = _build_current_apt_snapshot()
+                                    if not cur_snap_sp:
+                                        final_sp_clean = True
+                                    else:
+                                        final_sp_payload = merge_crawled_and_document_data(cur_snap_sp, doc_parsed_res_sp)
 
                                 queue_state_update("apply_apt", data=final_sp_payload, clean_previous=final_sp_clean, success_msg=final_sp_msg, target_tab="📝 ③ 아파트 중개대상물 표시")
                             else:
@@ -5673,7 +5760,9 @@ def render_tab_apt_ad():
                     if raw_unified_txt.strip():
                         u_doc_type, u_doc_res = parse_raw_script_document(raw_unified_txt)
                         if u_doc_res:
-                            queue_state_update("apply_apt", data=u_doc_res, clean_previous=False, success_msg=f"🎉 [{u_doc_type}] 분석 완료! 16대 점검항목과 썸네일에 즉시 자동 반영되었습니다.", target_tab="📝 ③ 아파트 중개대상물 표시")
+                            cur_snap_u = _build_current_apt_snapshot()
+                            merged_u = merge_crawled_and_document_data(cur_snap_u, u_doc_res) if cur_snap_u else u_doc_res
+                            queue_state_update("apply_apt", data=merged_u, clean_previous=(not bool(cur_snap_u)), success_msg=f"🎉 [{u_doc_type}] 분석 완료! 사용승인일·총주차대수 등 공부상 항목이 대장 기준으로 반영되었습니다.", target_tab="📝 ③ 아파트 중개대상물 표시")
                         else:
                             st.warning("붙여넣은 대장 텍스트에서 건축물 정보를 식별하지 못했습니다. 내용을 확인해주세요.")
                     else:
@@ -5715,7 +5804,9 @@ def render_tab_apt_ad():
                         doc_type_txt = "집합건축물대장 (전유부 텍스트)"
 
                     if doc_parsed_res_txt:
-                        queue_state_update("apply_apt", data=doc_parsed_res_txt, clean_previous=False, success_msg=f"🎉 [{doc_type_txt}] 분석 완료! 16대 점검항목과 썸네일에 즉시 자동 반영되었습니다.", target_tab="📝 ③ 아파트 중개대상물 표시")
+                        cur_snap_t = _build_current_apt_snapshot()
+                        merged_t = merge_crawled_and_document_data(cur_snap_t, doc_parsed_res_txt) if cur_snap_t else doc_parsed_res_txt
+                        queue_state_update("apply_apt", data=merged_t, clean_previous=(not bool(cur_snap_t)), success_msg=f"🎉 [{doc_type_txt}] 분석 완료! 사용승인일·총주차대수 등 공부상 항목이 대장 기준으로 반영되었습니다.", target_tab="📝 ③ 아파트 중개대상물 표시")
                     else:
                         st.warning("붙여넣은 텍스트에서 건축물대장 정보를 식별하지 못했습니다. 내용을 확인해주세요.")
 
@@ -6524,18 +6615,27 @@ def render_tab_comm_ad():
 
                             st.session_state["last_comm_smart_upload_sig"] = upload_sig
                             if doc_parsed_result:
-                                # 상단 상가 매물번호 칸에 번호가 입력되어 있으면 자동으로 크롤링+건축물대장/토지이용계획원 스마트 융합 실행
+                                # 상단 상가 매물번호 칸에 번호가 입력되어 있거나 이미 입력된 매물이 있으면 건축물대장 우선(사용승인일/주구조/총주차대수) 스마트 융합 실행
                                 pending_comm_no = str(st.session_state.get("comm_input_naver_article_no", "") or "").strip()
+                                cur_comm_snap = _build_current_comm_snapshot()
                                 final_comm_payload = doc_parsed_result
                                 final_comm_clean = False
-                                final_comm_msg = f"🎉 [{doc_parsed_type}] 분석 완료! 상가 18대 점검항목과 썸네일에 1초 만에 즉시 반영되었습니다."
+                                final_comm_msg = f"🎉 [{doc_parsed_type}] 분석 완료! 사용승인일·주구조·총주차대수가 건축물대장 기준으로 즉시 반영되었습니다."
                                 if pending_comm_no and extract_article_number(pending_comm_no):
-                                    with st.spinner("입력된 상가 매물번호와 건축물대장·토지이용계획원 스마트 융합 중..."):
-                                        c_ok, c_msg, c_data = crawl_naver_article(pending_comm_no)
-                                        if c_ok and c_data:
-                                            final_comm_payload = merge_crawled_and_document_data(c_data, doc_parsed_result)
-                                            final_comm_clean = True
-                                            final_comm_msg = f"🎉 {c_msg} + 🏛️ [{doc_parsed_type}] 동시 융합 완료! (대장 우선 · 면적/용도/가격/권리금은 매물번호 기준)"
+                                    if cur_comm_snap and st.session_state.get("_last_crawled_article_no_comm") == extract_article_number(pending_comm_no):
+                                        final_comm_payload = merge_crawled_and_document_data(cur_comm_snap, doc_parsed_result)
+                                        final_comm_clean = False
+                                        final_comm_msg = f"🎉 🏛️ [{doc_parsed_type}] 융합 완료! (사용승인일·주구조·총주차대수는 건축물대장 우선 반영)"
+                                    else:
+                                        with st.spinner("입력된 상가 매물번호와 건축물대장·토지이용계획원 스마트 융합 중..."):
+                                            c_ok, c_msg, c_data = crawl_naver_article(pending_comm_no)
+                                            if c_ok and c_data:
+                                                final_comm_payload = merge_crawled_and_document_data(c_data, doc_parsed_result)
+                                                final_comm_clean = True
+                                                final_comm_msg = f"🎉 {c_msg} + 🏛️ [{doc_parsed_type}] 동시 융합 완료! (사용승인일·주구조·총주차대수 대장 우선 · 면적/용도/가격/권리금은 매물번호 기준)"
+                                elif cur_comm_snap:
+                                    final_comm_payload = merge_crawled_and_document_data(cur_comm_snap, doc_parsed_result)
+                                    final_comm_clean = False
                                 queue_state_update("apply_comm", data=final_comm_payload, clean_previous=final_comm_clean, success_msg=final_comm_msg, target_tab="🏪 ④ 상가 중개대상물 표시 (임차·매매)")
                             else:
                                 st.error("⚠️ 업로드하신 PDF 서류에서 텍스트를 읽어오지 못했습니다. 정부24/세움터의 위변조 방지 보안 전자문서인 경우 세 번째 [📋 서류 텍스트 직접 붙여넣기] 탭에 복사해 넣어주세요!")
@@ -6578,15 +6678,21 @@ def render_tab_comm_ad():
                             split_doc_res = merge_building_registers(t_data, e_data) if (t_data and e_data) else (t_data or e_data)
                             if split_doc_res:
                                 pending_comm_sp = str(st.session_state.get("comm_input_naver_article_no", "") or "").strip()
+                                cur_comm_sp = _build_current_comm_snapshot()
                                 final_sp = split_doc_res
                                 clean_sp = False
-                                sp_msg = "🎉 표제부/전유부 분석 완료! 상가 항목에 적용되었습니다."
+                                sp_msg = "🎉 표제부/전유부 분석 완료! 사용승인일·주구조·총주차대수가 건축물대장 기준으로 반영되었습니다."
                                 if pending_comm_sp and extract_article_number(pending_comm_sp):
-                                    c_ok, c_msg, c_data = crawl_naver_article(pending_comm_sp)
-                                    if c_ok and c_data:
-                                        final_sp = merge_crawled_and_document_data(c_data, split_doc_res)
-                                        clean_sp = True
-                                        sp_msg = f"🎉 {c_msg} + 표제부/전유부 동시 융합 완료!"
+                                    if cur_comm_sp and st.session_state.get("_last_crawled_article_no_comm") == extract_article_number(pending_comm_sp):
+                                        final_sp = merge_crawled_and_document_data(cur_comm_sp, split_doc_res)
+                                    else:
+                                        c_ok, c_msg, c_data = crawl_naver_article(pending_comm_sp)
+                                        if c_ok and c_data:
+                                            final_sp = merge_crawled_and_document_data(c_data, split_doc_res)
+                                            clean_sp = True
+                                            sp_msg = f"🎉 {c_msg} + 표제부/전유부 동시 융합 완료! (사용승인일·주구조·총주차대수 대장 우선)"
+                                elif cur_comm_sp:
+                                    final_sp = merge_crawled_and_document_data(cur_comm_sp, split_doc_res)
                                 queue_state_update("apply_comm", data=final_sp, clean_previous=clean_sp, success_msg=sp_msg, target_tab="🏪 ④ 상가 중개대상물 표시 (임차·매매)")
                     except Exception as e:
                         st.error(f"분리 서류 분석 오류: {e}")
@@ -6610,15 +6716,21 @@ def render_tab_comm_ad():
                     doc_type, parsed_dict = parse_raw_script_document(comm_pasted_doc_text)
                     if parsed_dict:
                         pending_comm_tx = str(st.session_state.get("comm_input_naver_article_no", "") or "").strip()
+                        cur_comm_tx = _build_current_comm_snapshot()
                         final_tx = parsed_dict
                         clean_tx = False
-                        tx_msg = f"🎉 [{doc_type}] 텍스트 분석 완료! 상가 18대 점검항목과 썸네일에 즉시 반영되었습니다."
+                        tx_msg = f"🎉 [{doc_type}] 텍스트 분석 완료! 사용승인일·주구조·총주차대수가 건축물대장 기준으로 즉시 반영되었습니다."
                         if pending_comm_tx and extract_article_number(pending_comm_tx):
-                            c_ok, c_msg, c_data = crawl_naver_article(pending_comm_tx)
-                            if c_ok and c_data:
-                                final_tx = merge_crawled_and_document_data(c_data, parsed_dict)
-                                clean_tx = True
-                                tx_msg = f"🎉 {c_msg} + [{doc_type}] 동시 융합 완료!"
+                            if cur_comm_tx and st.session_state.get("_last_crawled_article_no_comm") == extract_article_number(pending_comm_tx):
+                                final_tx = merge_crawled_and_document_data(cur_comm_tx, parsed_dict)
+                            else:
+                                c_ok, c_msg, c_data = crawl_naver_article(pending_comm_tx)
+                                if c_ok and c_data:
+                                    final_tx = merge_crawled_and_document_data(c_data, parsed_dict)
+                                    clean_tx = True
+                                    tx_msg = f"🎉 {c_msg} + [{doc_type}] 동시 융합 완료! (사용승인일·주구조·총주차대수 대장 우선)"
+                        elif cur_comm_tx:
+                            final_tx = merge_crawled_and_document_data(cur_comm_tx, parsed_dict)
                         queue_state_update("apply_comm", data=final_tx, clean_previous=clean_tx, success_msg=tx_msg, target_tab="🏪 ④ 상가 중개대상물 표시 (임차·매매)")
                     else:
                         st.warning("붙여넣은 텍스트에서 상가 건축물대장 정보를 찾지 못했습니다.")

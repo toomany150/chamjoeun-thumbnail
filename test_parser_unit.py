@@ -731,6 +731,135 @@ class TestDocumentParser(unittest.TestCase):
         # 지명·일반명사('신평동', '구평동', '평면도')는 절대 변형되지 않아야 함
         self.assertEqual(sanitize_area_to_m2("사하구 신평동 · 구평동 1층 평면도"), "사하구 신평동 · 구평동 1층 평면도")
 
+    def test_building_register_priority_multiline_parking_approval_structure(self):
+        """정부24 다중행 주차장 합산(승강기 열 격리·0대 포함), 띄어쓰기 헤더 사용승인일, 주구조 최우선 반영 검증"""
+        from document_parser import (
+            parse_general_building_register,
+            merge_crawled_and_document_data,
+        )
+
+        # 1) 다중 행 주차장(옥내 2대 + 다음 줄 옥외 1대 = 총 3대, 우측 승강기 승용 1대 불포함) + 띄어쓰기 헤더 2개 날짜 + 주구조
+        gov24_bldg_text = """
+        일 반 건 축 물 대 장 (갑)
+        대지위치 | 부산광역시 사상구 괘법동 271-21
+        주 구 조 | 주 용 도 | 층 수
+        철근콘크리트구조 | 제2종근린생활시설 | 지하1층/지상4층
+        주차장 | 옥내기계식 | 0 대 | 0 ㎡ | 옥내자주식 | 2 대 | 23.0 ㎡ | 승강기 | 승용 1대
+        옥외기계식 | 0 대 | 0 ㎡ | 옥외자주식 | 1 대 | 11.5 ㎡ | 비상용 0대
+        허 가 일 | 착 공 일 | 사 용 승 인 일
+        1988.03.12 |  | 1988.09.30
+        건축물현황
+        지상4층 | 경량철골구조 | 제2종근린생활시설 | 45.0
+        """
+        parsed = parse_general_building_register(gov24_bldg_text)
+        self.assertEqual(parsed.get("approval_date"), "1988년 09월 30일")
+        self.assertEqual(parsed.get("structure"), "철근콘크리트구조")
+        self.assertEqual(parsed.get("parking"), "총 3대 (자주식)")
+        self.assertTrue(parsed.get("parking_from_register"))
+
+        crawled_comm = {
+            "location": "부산광역시 사상구 괘법동 271-21",
+            "area_exclusive": "57.0",
+            "area_supply": "65.0",
+            "building_use": "제2종 근린생활시설",
+            "approval_date": "1990년 01월 01일",
+            "structure": "벽돌조",
+            "parking": "총 1대",
+            "price_text": "보증금 3,000만원 / 월세 150만원",
+            "premium_fee": "무권리",
+        }
+        fused = merge_crawled_and_document_data(crawled_comm, parsed)
+        self.assertEqual(fused["approval_date"], "1988년 09월 30일")
+        self.assertEqual(fused["structure"], "철근콘크리트구조")
+        self.assertEqual(fused["parking"], "총 3대 (자주식)")
+        self.assertEqual(fused["area_exclusive"], "57.0")
+        self.assertEqual(fused["premium_fee"], "무권리")
+
+        # 2) 건축물대장 공부상 주차장이 명시적으로 0대인 경우 네이버 추정 주차대수('총 2대')를 덮어써서 '총 0대' 반영
+        gov24_zero_pk_text = """
+        일 반 건 축 물 대 장 (갑)
+        대지위치: 부산광역시 사상구 감전동 123-4
+        주구조: 시멘트벽돌구조   주용도: 제1종근린생활시설
+        주차장 옥내기계식 0대(0㎡) 옥내자주식 0대(0㎡)
+        옥외기계식 0대(0㎡) 옥외자주식 0대(0㎡)
+        사용승인일: 1982.05.20
+        """
+        parsed_zero = parse_general_building_register(gov24_zero_pk_text)
+        self.assertEqual(parsed_zero.get("parking"), "총 0대")
+        self.assertTrue(parsed_zero.get("parking_from_register"))
+        self.assertEqual(parsed_zero.get("structure"), "시멘트벽돌구조")
+        self.assertEqual(parsed_zero.get("approval_date"), "1982년 05월 20일")
+
+        fused_zero = merge_crawled_and_document_data({"parking": "총 2대", "structure": "철근콘크리트", "approval_date": "1985년 01월 01일"}, parsed_zero)
+        self.assertEqual(fused_zero["parking"], "총 0대")
+        self.assertTrue(fused_zero.get("parking_from_register"))
+        self.assertEqual(fused_zero["structure"], "시멘트벽돌구조")
+        self.assertEqual(fused_zero["approval_date"], "1982년 05월 20일")
+
+    def test_thumbnail_design_and_layout_modes_apply_distinct_pixels(self):
+        """상가(임차·매매) 및 주거/공장 썸네일에서 디자인 모드와 레이아웃 모드 변경 시 실제 픽셀이 즉시 달라지는지 검증"""
+        from thumbnail_generator import (
+            render_thumbnail,
+            render_commercial_lease_thumbnail,
+            render_commercial_sale_thumbnail,
+        )
+        from design_manager import DEFAULT_DESIGNS
+
+        by_id = {d["id"]: d for d in DEFAULT_DESIGNS}
+        gold = by_id["gold_luxury"]
+        emerald = by_id["emerald_nature"]
+        red = by_id["red_impact"]
+        orange = by_id["orange_signature"]
+
+        # 1) 상가 임차: 디자인 모드(골드 vs 에메랄드 vs 레드) 및 레이아웃(top_panoramic vs side_wide)
+        img_l_gold = render_commercial_lease_thumbnail(
+            primary_color=gold["primary_color"], accent_color=gold["accent_color"],
+            card_bg=gold["card_bg"], banner_bg=gold["banner_bg"], design_id="gold_luxury",
+            layout_mode="top_panoramic",
+        )
+        img_l_emerald = render_commercial_lease_thumbnail(
+            primary_color=emerald["primary_color"], accent_color=emerald["accent_color"],
+            card_bg=emerald["card_bg"], banner_bg=emerald["banner_bg"], design_id="emerald_nature",
+            layout_mode="top_panoramic",
+        )
+        img_l_side = render_commercial_lease_thumbnail(
+            primary_color=emerald["primary_color"], accent_color=emerald["accent_color"],
+            card_bg=emerald["card_bg"], banner_bg=emerald["banner_bg"], design_id="emerald_nature",
+            layout_mode="side_wide", photo_width_ratio=0.68,
+        )
+        self.assertNotEqual(img_l_gold.tobytes(), img_l_emerald.tobytes())
+        self.assertNotEqual(img_l_emerald.tobytes(), img_l_side.tobytes())
+
+        # 2) 상가 매매: 디자인 모드(골드 vs 레드) 및 레이아웃(top_panoramic vs side_standard)
+        img_s_gold = render_commercial_sale_thumbnail(
+            primary_color=gold["primary_color"], accent_color=gold["accent_color"],
+            card_bg=gold["card_bg"], banner_bg=gold["banner_bg"], design_id="gold_luxury",
+            layout_mode="top_panoramic",
+        )
+        img_s_red = render_commercial_sale_thumbnail(
+            primary_color=red["primary_color"], accent_color=red["accent_color"],
+            card_bg=red["card_bg"], banner_bg=red["banner_bg"], design_id="red_impact",
+            layout_mode="top_panoramic",
+        )
+        img_s_side = render_commercial_sale_thumbnail(
+            primary_color=red["primary_color"], accent_color=red["accent_color"],
+            card_bg=red["card_bg"], banner_bg=red["banner_bg"], design_id="red_impact",
+            layout_mode="side_standard",
+        )
+        self.assertNotEqual(img_s_gold.tobytes(), img_s_red.tobytes())
+        self.assertNotEqual(img_s_red.tobytes(), img_s_side.tobytes())
+
+        # 3) 일반 썸네일(아파트/주택/공장): 오렌지 vs 에메랄드 vs 레드
+        img_r_org = render_thumbnail(
+            primary_color=orange["primary_color"], accent_color=orange["accent_color"],
+            card_bg=orange["card_bg"], design_id="orange_signature", layout_mode="top_panoramic",
+        )
+        img_r_em = render_thumbnail(
+            primary_color=emerald["primary_color"], accent_color=emerald["accent_color"],
+            card_bg=emerald["card_bg"], design_id="emerald_nature", layout_mode="top_panoramic",
+        )
+        self.assertNotEqual(img_r_org.tobytes(), img_r_em.tobytes())
+
 
 if __name__ == "__main__":
     unittest.main()
