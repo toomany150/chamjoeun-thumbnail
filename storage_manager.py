@@ -17,7 +17,9 @@
 import os
 import io
 import re
+import time
 import json
+import base64
 import zipfile
 import datetime
 from typing import Dict, Any, List, Tuple, Optional
@@ -1246,33 +1248,94 @@ def build_3in1_bundle_zip(prop_type: str, session_state: Any, item_no: str = Non
     if session_state.get(f"_bundle_image_html_bytes_{prop_type}"):
         img_html_bytes, img_html_filename = session_state[f"_bundle_image_html_bytes_{prop_type}"]
 
-    # ZIP 압축 생성 (이미지 변환 파일 유무에 따라 3종 또는 4종 일괄 팩 생성)
+    # 개별 파일 리스트 구성 [(파일명, 바이트, MIME)]
+    indiv_files: List[Tuple[str, bytes, str]] = []
+    file_list: List[str] = []
+    if thumb_bytes:
+        fn_thumb = "썸네일.jpg"
+        indiv_files.append((fn_thumb, thumb_bytes, "image/jpeg"))
+        file_list.append(fn_thumb)
+    if poster_bytes:
+        fn_poster = "창문부착용.png"
+        indiv_files.append((fn_poster, poster_bytes, "image/png"))
+        file_list.append(fn_poster)
+    if html_bytes:
+        fn_html = "중개대상물정보.html"
+        indiv_files.append((fn_html, html_bytes, "text/html;charset=utf-8"))
+        file_list.append(fn_html)
+    if img_html_bytes:
+        fn_img_html = img_html_filename or "브리핑.html"
+        if fn_img_html in file_list:
+            fn_img_html = "브리핑.html"
+        indiv_files.append((fn_img_html, img_html_bytes, "text/html;charset=utf-8"))
+        file_list.append(fn_img_html)
+
+    if session_state is not None and isinstance(session_state, dict) and session_state.get("_return_indiv_only"):
+        return indiv_files  # type: ignore[return-value]
+
+    # ZIP 압축 생성 (기존 단위테스트 및 하위 호환 유지)
     zip_buffer = io.BytesIO()
     is_4in1 = bool(img_html_bytes)
     zip_filename = f"{clean_type}_{clean_no}_결과물{'4종' if is_4in1 else '3종'}_{today_str}.zip"
-    file_list = []
-
     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-        if thumb_bytes:
-            fn_thumb = "썸네일.jpg"
-            zf.writestr(fn_thumb, thumb_bytes)
-            file_list.append(fn_thumb)
-        if poster_bytes:
-            fn_poster = "창문부착용.png"
-            zf.writestr(fn_poster, poster_bytes)
-            file_list.append(fn_poster)
-        if html_bytes:
-            fn_html = "중개대상물정보.html"
-            zf.writestr(fn_html, html_bytes)
-            file_list.append(fn_html)
-        if img_html_bytes:
-            fn_img_html = img_html_filename or "브리핑.html"
-            if fn_img_html in file_list:
-                fn_img_html = "브리핑.html"
-            zf.writestr(fn_img_html, img_html_bytes)
-            file_list.append(fn_img_html)
+        for fn, fbytes, _ in indiv_files:
+            zf.writestr(fn, fbytes)
 
     return zip_buffer.getvalue(), zip_filename, file_list
+
+
+def collect_bundle_individual_files(prop_type: str, session_state: Any, item_no: str = None) -> List[Tuple[str, bytes, str]]:
+    """압축(ZIP) 없이 개별 다운로드할 결과물 [(파일명, 바이트, MIME), ...] 목록을 반환합니다."""
+    snap = dict(session_state) if session_state is not None else {}
+    snap["_return_indiv_only"] = True
+    return build_3in1_bundle_zip(prop_type, snap, item_no)  # type: ignore[return-value]
+
+
+def _trigger_direct_multi_download(files: List[Tuple[str, bytes, str]]) -> None:
+    """압축(ZIP) 없이 브라우저 다운로드 폴더로 개별 파일들을 순차 자동 다운로드합니다."""
+    import streamlit.components.v1 as components
+
+    payload = [
+        {
+            "name": fname,
+            "b64": base64.b64encode(data).decode("ascii"),
+            "mime": mime,
+        }
+        for fname, data, mime in files
+        if data
+    ]
+    if not payload:
+        return
+    nonce = time.time_ns()
+    files_json = json.dumps(payload, ensure_ascii=False)
+    html_code = f"""<!DOCTYPE html>
+<html><body><script>
+// trigger_nonce: {nonce}
+(function() {{
+  const files = {files_json};
+  function b64ToBlob(b64, mime) {{
+    const bin = atob(b64);
+    const len = bin.length;
+    const arr = new Uint8Array(len);
+    for (let i = 0; i < len; i++) arr[i] = bin.charCodeAt(i);
+    return new Blob([arr], {{ type: mime }});
+  }}
+  files.forEach((f, idx) => {{
+    setTimeout(() => {{
+      const blob = b64ToBlob(f.b64, f.mime);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = f.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 20000);
+    }}, idx * 320);
+  }});
+}})();
+</script></body></html>"""
+    components.html(html_code, height=0, width=0)
 
 
 def render_quick_save_bar(prop_type: str, key_prefix: str, custom_title: str = None):
@@ -1359,41 +1422,44 @@ def render_quick_save_bar(prop_type: str, key_prefix: str, custom_title: str = N
                 st.error(f"⚠️ {s_msg}")
 
     with c_act2:
-        dl_btn_label = f"📦 [{type_label}] 결과물 4종 일괄 다운로드 (ZIP)" if has_img_html else f"📦 [{type_label}] 결과물 3종 일괄 다운로드 (ZIP)"
-        clean_type_dl = sanitize_filename_part(type_label)
-        clean_no_dl = sanitize_filename_part(cur_no if cur_no else "001")
-        bundle_zip_name = f"{clean_type_dl}_{clean_no_dl}_결과물{'4종' if has_img_html else '3종'}_{today_str}.zip"
-        # Streamlit 1.56+ 는 data=callable(클릭 시점 지연 생성)을 지원하여 로그인/화면전환 시 불필요한 3종 렌더링·ZIP 압축을 0ms로 단축!
-        try:
-            _st_ver = tuple(int(x) for x in str(getattr(st, "__version__", "0.0")).split(".")[:2])
-        except Exception:
-            _st_ver = (0, 0)
-
-        if _st_ver >= (1, 56):
-            # 중요: Streamlit 1.56+ 지연 다운로드 콜백은 ScriptRunContext 바깥 HTTP 스레드에서 실행되므로
-            # st.session_state 프록시를 그대로 넘기면 모든 값이 None(빈 dict)으로 읽혀 기본 예시가 다운로드됩니다!
-            # 반드시 현재 시점의 일반 dict 스냅샷으로 복사해서 넘겨야 최신 작성 3종 파일이 100% 정확히 다운로드됩니다.
-            _ss_snapshot = dict(st.session_state)
-            st.download_button(
-                label=dl_btn_label,
-                data=lambda _pt=prop_type, _ss=_ss_snapshot, _no=cur_no: build_3in1_bundle_zip(_pt, _ss, _no)[0],
-                file_name=bundle_zip_name,
-                mime="application/zip",
-                use_container_width=True,
-                key=f"{key_prefix}_btn_dl_bundle_zip"
-            )
-        else:
-            bundle_zip_bytes, bundle_zip_name, _ = build_3in1_bundle_zip(prop_type, st.session_state, cur_no)
-            st.download_button(
-                label=dl_btn_label,
-                data=bundle_zip_bytes,
-                file_name=bundle_zip_name,
-                mime="application/zip",
-                use_container_width=True,
-                key=f"{key_prefix}_btn_dl_bundle_zip"
+        dl_btn_key = f"{key_prefix}_btn_dl_bundle_direct"
+        dl_btn_label = (
+            f"📥 [{type_label}] 결과물 4종 일괄 다운로드"
+            if has_img_html
+            else f"📥 [{type_label}] 결과물 3종 일괄 다운로드"
+        )
+        st.markdown(
+            f"""<style>
+            .st-key-{dl_btn_key} button {{
+                background-color: #F48A26 !important;
+                color: white !important;
+                border: none !important;
+                border-radius: 10px !important;
+                padding: 14px 24px !important;
+                font-size: 16px !important;
+                font-weight: 700 !important;
+                box-shadow: 0 4px 14px rgba(244, 138, 38, 0.35) !important;
+                transition: all 0.2s ease-in-out !important;
+                width: 100% !important;
+            }}
+            .st-key-{dl_btn_key} button:hover {{
+                background-color: #E27917 !important;
+                box-shadow: 0 6px 20px rgba(244, 138, 38, 0.45) !important;
+                transform: translateY(-1px) !important;
+            }}
+            </style>""",
+            unsafe_allow_html=True,
+        )
+        if st.button(dl_btn_label, use_container_width=True, key=dl_btn_key):
+            indiv_files = collect_bundle_individual_files(prop_type, st.session_state, cur_no)
+            _trigger_direct_multi_download(indiv_files)
+            st.toast(
+                f"📥 압축 없이 {len(indiv_files)}종 개별 파일 다운로드를 시작합니다! "
+                "(브라우저 상단에 '여러 파일 다운로드 허용'이 뜨면 [허용]을 1회 눌러주세요)",
+                icon="📥",
             )
 
     if has_img_html:
-        st.markdown("<div style='font-size:12px; color:#1E40AF; margin-top:4px;'>📌 <b>4종 일괄 다운로드 ZIP 포함 파일:</b> ① 썸네일 JPG + ② 창문부착용 A4 포스터 PNG + ③ 완성된 표(.html) + ④ 변환된 이미지(.html)</div>", unsafe_allow_html=True)
+        st.markdown("<div style='font-size:12px; color:#1E40AF; margin-top:4px;'>📌 <b>4종 개별파일 일괄 다운로드 항목 (압축 없음):</b> ① 썸네일.jpg + ② 창문부착용.png + ③ 중개대상물정보.html + ④ 브리핑.html</div>", unsafe_allow_html=True)
     else:
-        st.markdown("<div style='font-size:12px; color:#4B5563; margin-top:4px;'>📌 <b>3종 일괄 다운로드 ZIP 포함 파일:</b> ① 썸네일 JPG + ② 창문부착용 A4 포스터 PNG + ③ 완성된 표(.html) <span style='color:#2563EB;'>(※ 중개대상물표 옆 칸에 이미지를 올리시면 4종 세트로 자동 포함되어 일괄 다운로드됩니다!)</span></div>", unsafe_allow_html=True)
+        st.markdown("<div style='font-size:12px; color:#4B5563; margin-top:4px;'>📌 <b>3종 개별파일 일괄 다운로드 항목 (압축 없음):</b> ① 썸네일.jpg + ② 창문부착용.png + ③ 중개대상물정보.html <span style='color:#2563EB;'>(※ 중개대상물표 옆 칸에 이미지를 올리시면 4종 세트로 자동 포함되어 일괄 다운로드됩니다!)</span></div>", unsafe_allow_html=True)
