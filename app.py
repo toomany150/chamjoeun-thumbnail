@@ -3849,8 +3849,14 @@ def render_tab_house_thumb():
         )
         if uploaded_house_bg:
             st.session_state["saved_house_uploaded_bg"] = uploaded_house_bg
+            try:
+                uploaded_house_bg.seek(0)
+                st.session_state["saved_house_uploaded_bg_bytes"] = uploaded_house_bg.getvalue()
+                uploaded_house_bg.seek(0)
+            except Exception:
+                pass
         else:
-            uploaded_house_bg = st.session_state.get("saved_house_uploaded_bg")
+            uploaded_house_bg = st.session_state.get("saved_house_uploaded_bg_bytes") or st.session_state.get("saved_house_uploaded_bg")
 
         with st.expander("🔍 사진 위치 / 확대 미세 조정", expanded=False):
             h_z1, h_z2, h_z3 = st.columns(3)
@@ -4503,7 +4509,7 @@ def render_tab_apt_poster():
 
     col_l, col_r = st.columns([1.2, 1.1])
     
-    uploaded_bg = st.session_state.get("saved_apt_uploaded_bg")
+    uploaded_bg = st.session_state.get("saved_apt_uploaded_bg_bytes") or st.session_state.get("saved_apt_uploaded_bg")
     spec_lines = [
         st.session_state.spec_line1,
         st.session_state.spec_line2,
@@ -4661,7 +4667,7 @@ def render_tab_house_poster():
 
     col_l, col_r = st.columns([1.2, 1.1])
     
-    uploaded_house_bg = st.session_state.get("saved_house_uploaded_bg")
+    uploaded_house_bg = st.session_state.get("saved_house_uploaded_bg_bytes") or st.session_state.get("saved_house_uploaded_bg")
     house_specs = [
         st.session_state.house_spec1,
         st.session_state.house_spec2,
@@ -4887,13 +4893,16 @@ def render_tab_comm_poster():
                 pass
         return None
 
-    # 포스터 사진 소스 결정 (5개 슬롯 갤러리 vs 썸네일 원본 vs 블로그 완성 썸네일)
-    photo_choice = st.session_state.get("comm_poster_photo_choice", "🏬 슬롯 1: 야경 코너 상가 빌딩 (기본 추천)")
+    # 포스터 사진 소스 결정 (기본: 썸네일과 동일하게 자동 연동 / 5개 슬롯 갤러리 / 완성 썸네일)
+    default_comm_fn = "sample_comm_sale.jpg" if is_comm_sale else "sample_comm_lease.jpg"
+    photo_choice = st.session_state.get("comm_poster_photo_choice", "🔄 썸네일과 동일하게 자동 연동 (사진·임차/매매 일치)")
 
     chosen_thumb = None
     chosen_bg = None
 
-    if "슬롯 1" in photo_choice:
+    if "썸네일과 동일하게" in photo_choice:
+        chosen_bg = raw_comm_photo or get_comm_slot_image_bytes(2 if not is_comm_sale else 3, default_comm_fn)
+    elif "슬롯 1" in photo_choice:
         chosen_bg = get_comm_slot_image_bytes(1, "sample_comm_corner_night.jpg")
     elif "슬롯 2" in photo_choice:
         chosen_bg = get_comm_slot_image_bytes(2, "sample_comm_lease.jpg")
@@ -4902,18 +4911,18 @@ def render_tab_comm_poster():
     elif "슬롯 4" in photo_choice:
         chosen_bg = get_comm_slot_image_bytes(4, "sample_comm_modern_facade.jpg")
     elif "슬롯 5" in photo_choice:
-        chosen_bg = get_comm_slot_image_bytes(5, "sample_comm_corner_night.jpg")
+        chosen_bg = get_comm_slot_image_bytes(5, default_comm_fn)
     elif "블로그 완성 썸네일" in photo_choice:
         chosen_thumb = saved_comm_thumb
         if chosen_thumb is None:
-            chosen_bg = raw_comm_photo or get_comm_slot_image_bytes(1, "sample_comm_corner_night.jpg")
+            chosen_bg = raw_comm_photo or get_comm_slot_image_bytes(2 if not is_comm_sale else 3, default_comm_fn)
     elif "썸네일에 넣었던 현장 사진" in photo_choice:
-        chosen_bg = raw_comm_photo or get_comm_slot_image_bytes(1, "sample_comm_corner_night.jpg")
+        chosen_bg = raw_comm_photo or get_comm_slot_image_bytes(2 if not is_comm_sale else 3, default_comm_fn)
     else:
-        chosen_bg = get_comm_slot_image_bytes(1, "sample_comm_corner_night.jpg")
+        chosen_bg = raw_comm_photo or get_comm_slot_image_bytes(2 if not is_comm_sale else 3, default_comm_fn)
 
     if chosen_bg is None and chosen_thumb is None:
-        chosen_bg = get_comm_slot_image_bytes(1, "sample_comm_corner_night.jpg")
+        chosen_bg = raw_comm_photo or get_comm_slot_image_bytes(2 if not is_comm_sale else 3, default_comm_fn)
     
     if not is_comm_sale:
         comm_a4_title = st.session_state.get("poster_comm_l_title", st.session_state.get("comm_lease_main_title", "코너 상가 임차"))
@@ -5080,15 +5089,16 @@ def render_tab_comm_poster():
             print_bytes=comm_a4_bytes
         )
 
-        with st.expander("🖼️ 창문 포스터 배경 이미지 (5개 슬롯 갤러리) & 미세 조정", expanded=True):
+        with st.expander("🖼️ 창문 포스터 배경 이미지 (썸네일 자동 연동 & 5개 슬롯 갤러리)", expanded=True):
             slot_options = [
-                "🏬 슬롯 1: 야경 코너 상가 빌딩 (기본 추천)",
-                "☕ 슬롯 2: 1층 모던 카페·디저트 상가",
-                "🏢 슬롯 3: 대로변 수익형 상가 빌딩",
-                "🛍️ 슬롯 4: 모던 스트리트 상가 전경",
-                "📁 슬롯 5: 소장님 직접 등록 상가 사진",
+                "🔄 썸네일과 동일하게 자동 연동 (사진·임차/매매 일치)",
+                "🎨 블로그 완성 썸네일 전체 (디자인 포함)",
                 "📸 썸네일에 넣었던 현장 사진",
-                "🎨 블로그 완성 썸네일 전체 (디자인 포함)"
+                "☕ 슬롯 2: 세련된 1층 코너 카페·상가",
+                "🏢 슬롯 3: 모던 글래스 상가 빌딩",
+                "🏬 슬롯 1: 야경 코너 상가 빌딩",
+                "🛍️ 슬롯 4: 모던 스트리트 상가 전경",
+                "📁 슬롯 5: 소장님 직접 등록 상가 사진"
             ]
             current_choice = st.session_state.get("comm_poster_photo_choice", slot_options[0])
             c_idx = slot_options.index(current_choice) if current_choice in slot_options else 0
@@ -5106,10 +5116,10 @@ def render_tab_comm_poster():
             slot_tabs = st.tabs(["슬롯 1", "슬롯 2", "슬롯 3", "슬롯 4", "슬롯 5"])
             slot_defaults = [
                 ("sample_comm_corner_night.jpg", "야경 코너 상가"),
-                ("sample_comm_lease.jpg", "1층 카페 상가"),
-                ("sample_comm_sale.jpg", "대로변 상가 빌딩"),
+                ("sample_comm_lease.jpg", "세련된 1층 코너 카페·상가"),
+                ("sample_comm_sale.jpg", "모던 글래스 상가 빌딩"),
                 ("sample_comm_modern_facade.jpg", "모던 스트리트"),
-                ("sample_comm_corner_night.jpg", "직접 등록 슬롯")
+                ("sample_comm_lease.jpg", "직접 등록 슬롯")
             ]
 
             for s_idx, (stab, (def_fn, slot_label)) in enumerate(zip(slot_tabs, slot_defaults), start=1):

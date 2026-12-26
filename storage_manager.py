@@ -1168,7 +1168,16 @@ def build_3in1_bundle_zip(prop_type: str, session_state: Any, item_no: str = Non
             p_trade = session_state.get(f"poster_{prop_type}_trade_type") or session_state.get("thumb_trade_type", "매매")
             p_sub = session_state.get(f"poster_{prop_type}_sub_title") or session_state.get("sub_title", "")
             p_feat = session_state.get(f"poster_{prop_type}_feature") or session_state.get("feature_text", "")
+            import os
+            _assets_d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+            if prop_type == "comm":
+                _is_s = "매매" in str(session_state.get("comm_thumb_mode", ""))
+                _def_bg = os.path.join(_assets_d, "sample_comm_sale.jpg" if _is_s else "sample_comm_lease.jpg")
+                _p_bg = session_state.get("saved_comm_uploaded_bg_bytes") or session_state.get("saved_comm_uploaded_bg") or (_def_bg if os.path.exists(_def_bg) else None)
+            else:
+                _p_bg = session_state.get(f"saved_{prop_type}_uploaded_bg_bytes") or session_state.get(f"saved_{prop_type}_uploaded_bg")
             img_p = render_a4_window_poster(
+                bg_image=_p_bg,
                 item_no=str(session_state.get("item_no" if prop_type == "apt" else f"{prop_type}_item_no", "") or "").strip(),
                 main_title=p_title,
                 sub_title=p_sub,
