@@ -1387,10 +1387,10 @@ def render_quick_save_bar(prop_type: str, key_prefix: str, custom_title: str = N
         qsave_key = f"{key_prefix}_qsave_no"
         qsave_sig_key = f"_last_qsave_no_sig_{key_prefix}"
         qsave_sig = (prop_type, auto_no)
-        if st.session_state.get(qsave_sig_key) != qsave_sig:
+        if st.session_state.get(qsave_sig_key) != qsave_sig or qsave_key not in st.session_state:
             st.session_state[qsave_key] = auto_no
             st.session_state[qsave_sig_key] = qsave_sig
-        cur_no = st.text_input("매물번호 확인/수정", value=auto_no, key=qsave_key, placeholder="매물번호")
+        cur_no = st.text_input("매물번호 확인/수정", key=qsave_key, placeholder="매물번호")
     with c_qb2:
         cur_memo = st.text_input("간단 메모 (선택)", key=f"{key_prefix}_qsave_memo", placeholder="예: 급매, 소유자 통화완료")
 
@@ -1422,44 +1422,25 @@ def render_quick_save_bar(prop_type: str, key_prefix: str, custom_title: str = N
                 st.error(f"⚠️ {s_msg}")
 
     with c_act2:
-        dl_btn_key = f"{key_prefix}_btn_dl_bundle_direct"
+        dl_btn_key = f"{key_prefix}_btn_dl_bundle_zip"
         dl_btn_label = (
-            f"📥 [{type_label}] 결과물 4종 일괄 다운로드"
+            f"📦 [{type_label}] 결과물 4종 일괄 다운로드 (.zip)"
             if has_img_html
-            else f"📥 [{type_label}] 결과물 3종 일괄 다운로드"
+            else f"📦 [{type_label}] 결과물 3종 일괄 다운로드 (.zip)"
         )
-        st.markdown(
-            f"""<style>
-            .st-key-{dl_btn_key} button {{
-                background-color: #F48A26 !important;
-                color: white !important;
-                border: none !important;
-                border-radius: 10px !important;
-                padding: 14px 24px !important;
-                font-size: 16px !important;
-                font-weight: 700 !important;
-                box-shadow: 0 4px 14px rgba(244, 138, 38, 0.35) !important;
-                transition: all 0.2s ease-in-out !important;
-                width: 100% !important;
-            }}
-            .st-key-{dl_btn_key} button:hover {{
-                background-color: #E27917 !important;
-                box-shadow: 0 6px 20px rgba(244, 138, 38, 0.45) !important;
-                transform: translateY(-1px) !important;
-            }}
-            </style>""",
-            unsafe_allow_html=True,
+        clean_zip_no = re.sub(r'[\\/*?:"<>|\s]+', '_', (cur_no or "001").strip()) or "001"
+        zip_dl_filename = f"{type_label}_{clean_zip_no}_결과물{'4종' if has_img_html else '3종'}_{today_str}.zip"
+        _ss_snap = dict(st.session_state)
+        st.download_button(
+            label=dl_btn_label,
+            data=lambda p=prop_type, s=_ss_snap, n=cur_no: build_3in1_bundle_zip(p, s, n)[0],
+            file_name=zip_dl_filename,
+            mime="application/zip",
+            use_container_width=True,
+            key=dl_btn_key,
         )
-        if st.button(dl_btn_label, use_container_width=True, key=dl_btn_key):
-            indiv_files = collect_bundle_individual_files(prop_type, st.session_state, cur_no)
-            _trigger_direct_multi_download(indiv_files)
-            st.toast(
-                f"📥 압축 없이 {len(indiv_files)}종 개별 파일 다운로드를 시작합니다! "
-                "(브라우저 상단에 '여러 파일 다운로드 허용'이 뜨면 [허용]을 1회 눌러주세요)",
-                icon="📥",
-            )
 
     if has_img_html:
-        st.markdown("<div style='font-size:12px; color:#1E40AF; margin-top:4px;'>📌 <b>4종 개별파일 일괄 다운로드 항목 (압축 없음):</b> ① 썸네일.jpg + ② 창문부착용.png + ③ 중개대상물정보.html + ④ 브리핑.html</div>", unsafe_allow_html=True)
+        st.markdown("<div style='font-size:12px; color:#1E40AF; margin-top:4px;'>📌 <b>4종 일괄 압축(ZIP) 다운로드 항목:</b> ① 썸네일.jpg + ② 창문부착용.png + ③ 중개대상물정보.html + ④ 브리핑.html</div>", unsafe_allow_html=True)
     else:
-        st.markdown("<div style='font-size:12px; color:#4B5563; margin-top:4px;'>📌 <b>3종 개별파일 일괄 다운로드 항목 (압축 없음):</b> ① 썸네일.jpg + ② 창문부착용.png + ③ 중개대상물정보.html <span style='color:#2563EB;'>(※ 중개대상물표 옆 칸에 이미지를 올리시면 4종 세트로 자동 포함되어 일괄 다운로드됩니다!)</span></div>", unsafe_allow_html=True)
+        st.markdown("<div style='font-size:12px; color:#4B5563; margin-top:4px;'>📌 <b>3종 일괄 압축(ZIP) 다운로드 항목:</b> ① 썸네일.jpg + ② 창문부착용.png + ③ 중개대상물정보.html <span style='color:#2563EB;'>(※ 중개대상물표 옆 칸에 이미지를 올리시면 4종 세트로 자동 포함되어 압축 다운로드됩니다!)</span></div>", unsafe_allow_html=True)
