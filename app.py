@@ -6478,19 +6478,10 @@ def render_tab_comm_ad():
                 st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
                 btn_do_comm_crawl = st.button("🚀 상가 1초 크롤링 시도", type="primary", use_container_width=True, key="btn_crawl_comm_naver")
 
-            comm_crawl_bldg_doc = st.file_uploader(
-                "📄 [선택] 상가 건축물대장(일반/표제부/전유부) · 토지이용계획원 PDF 함께 올리기 (대장 우선 융합 · 면적/용도/권리금은 매물번호 우선)",
-                type=["pdf"],
-                accept_multiple_files=True,
-                help="상가 매물번호와 건축물대장·토지이용계획원 PDF를 함께 올리시면 주차·주구조·사용승인일·소재지는 건축물대장 우선, 용도지구는 토지이용계획원 우선, 면적·건축물용도·가격·권리금은 매물번호 기준으로 자동 완성됩니다.",
-                key="comm_crawl_with_bldg_doc_pdf"
-            )
-
-            # 상가 매물번호만 입력해도(공적장부 미첨부 시) 매물번호 크롤링으로 즉시 자동 채움; PDF 첨부 시에는 동시 융합
+            # 상가 매물번호만 입력해도 매물번호 크롤링으로 즉시 자동 채움 (아래 공적서류 업로더에 PDF가 있으면 동시 융합)
             comm_fuse_sig = ""
             comm_pdf_part = "NO_PDF"
             if comm_input_article_val.strip() and extract_article_number(comm_input_article_val.strip()):
-                comm_pdf_part = "-".join([f"{f.name}_{f.size}" for f in comm_crawl_bldg_doc]) if comm_crawl_bldg_doc else "NO_PDF"
                 comm_fuse_sig = f"{comm_input_article_val.strip()}|{comm_pdf_part}"
             comm_auto_fuse_now = bool(comm_fuse_sig) and _should_auto_fuse(
                 st.session_state.get("last_comm_crawl_fuse_sig", ""), comm_input_article_val.strip(), comm_pdf_part
@@ -6503,7 +6494,7 @@ def render_tab_comm_ad():
                         if is_ok:
                             applied_c_data = c_data
                             extra_c_note = ""
-                            active_comm_pdfs = comm_crawl_bldg_doc or st.session_state.get("comm_doc_multi_pdf_uploader_key") or []
+                            active_comm_pdfs = st.session_state.get("comm_doc_multi_pdf_uploader_key") or []
                             if active_comm_pdfs:
                                 with st.spinner("함께 업로드된 상가 건축물대장/토지이용계획원 PDF 분석 및 스마트 융합 중..."):
                                     try:
