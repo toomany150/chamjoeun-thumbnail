@@ -3316,7 +3316,7 @@ if "_pending_state_action" in st.session_state and st.session_state["_pending_st
 # -------------------------
 # 상단 타이틀 & 모바일 접속 안내
 # -------------------------
-col_h1, col_h2 = st.columns([2.2, 0.8])
+col_h1, col_h2 = st.columns([1.85, 1.15])
 with col_h1:
     st.markdown("""
     <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 5px;">
@@ -3330,7 +3330,25 @@ with col_h1:
     </div>
     """, unsafe_allow_html=True)
 with col_h2:
-    c_hb1, c_hb2 = st.columns([1.1, 1])
+    c_hb0, c_hb1, c_hb2 = st.columns([1.28, 1.02, 0.9])
+    with c_hb0:
+        if st.button("🔄 새물건분석(초기화)", key="btn_top_reset_new_property", type="primary", use_container_width=True, help="로그인은 유지하고 기존 매물 내용·사진·첨부파일을 F5 새로고침처럼 깨끗하게 초기화합니다."):
+            _keep_sub = st.session_state.get("_chosen_prop_sub") or st.session_state.get("active_ad_sub") or "🏢 아파트"
+            for _rk in list(st.session_state.keys()):
+                if _rk != "authenticated":
+                    try:
+                        st.session_state.pop(_rk, None)
+                    except Exception:
+                        pass
+            st.session_state["authenticated"] = True
+            st.session_state["_override_main_tab"] = "📋 중개대상물표시"
+            st.session_state["_override_ad_sub"] = _keep_sub
+            _reset_msg = "🔄 새 물건 분석을 위해 모든 입력값·사진·서류가 깨끗하게 초기화되었습니다!"
+            if "상가" in _keep_sub:
+                st.session_state["last_comm_applied_msg"] = _reset_msg
+            else:
+                st.session_state["last_applied_msg"] = _reset_msg
+            st.rerun()
     with c_hb1:
         if st.button("📁 매물보관함", use_container_width=True, help="저장된 매물 목록을 조회하고 1초 만에 불러옵니다."):
             st.session_state["_override_main_tab"] = "📁 매물보관함"
