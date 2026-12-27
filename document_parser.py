@@ -723,7 +723,16 @@ def _extract_land_use_designation_section(text: str) -> str:
     section = text[start_idx:]
 
     # 2. 종료 경계(다른 법령·범례·도면·행위제한·유의사항·페이지 구분선) 즉시 절단
-    stop_patterns = [
+    #    (단, 표 열 순서 뒤바뀜으로 '다른 법령' 이전에 용도지역이 전혀 안 잡힌 경우 '확인도면/유의사항'까지 허용)
+    def _cut_at(patterns, src_txt):
+        c_pos = len(src_txt)
+        for stp in patterns:
+            m = re.search(stp, src_txt)
+            if m and m.start() > 15:
+                c_pos = min(c_pos, m.start())
+        return src_txt[:c_pos].strip()
+
+    strict_stop = [
         r"다\s*른\s*법\s*령",
         r"확\s*인\s*도\s*면",
         r"범\s*례",
@@ -731,18 +740,17 @@ def _extract_land_use_designation_section(text: str) -> str:
         r"지\s*역\s*[·ㆍ.\s]*지\s*구\s*별",
         r"유\s*의\s*사\s*항",
         r"참\s*고\s*사\s*항",
-        r"토\s*지\s*이\s*용\s*규\s*제\s*기\s*본\s*법\s*시\s*행\s*령",
         r"---\s*PAGE\s*BREAK\s*---",
         r"발\s*급\s*기\s*관",
         r"열\s*람\s*일\s*시",
     ]
-    cut_pos = len(section)
-    for stp in stop_patterns:
-        m = re.search(stp, section)
-        if m and m.start() > 10:
-            cut_pos = min(cut_pos, m.start())
+    cut_strict = _cut_at(strict_stop, section)
+    cut_cond = re.sub(r"\s+", "", cut_strict)
+    if any(r.replace(" ", "") in cut_cond for r in LEGAL_ZONING_REGIONS):
+        return cut_strict
 
-    return section[:cut_pos].strip()
+    fallback_stop = [p for p in strict_stop if "른" not in p]
+    return _cut_at(fallback_stop, section)
 
 
 def separate_region_and_district(region_raw: str, district_raw: str = "") -> Tuple[str, str]:
@@ -837,6 +845,8 @@ def extract_approval_date(text: str) -> Optional[str]:
     for line in lines:
         line_nospace = line.replace(" ", "")
         if any(sk in line_nospace for sk in skip_line_kw) and not any(k in line_nospace for k in ["사용승인", "준공일", "준공인가", "사용검사"]):
+            continue
+        if any(hist in line_nospace for hist in ["사용승인되어", "용도변경", "건축과-", "표시변경", "변동원인"]):
             continue
         if re.search(r"(?:사\s*용\s*승\s*인|준\s*공\s*일|준공인가|사용검사)", line):
             # 헤더행만 있는 라인(예: 허 가 일 | 착 공 일 | 사 용 승 인 일)은 스킵
