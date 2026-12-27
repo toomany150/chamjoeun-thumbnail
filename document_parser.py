@@ -873,6 +873,12 @@ def extract_approval_date(text: str) -> Optional[str]:
                     # 허가일/착공일 중 하나가 비어 있고 우측 끝이 사용승인일인 경우 ('허 가 일' 띄어쓰기 헤더 포함)
                     return _normalize_date_str(found[-1])
                 elif len(found) == 1:
+                    if idx + offset + 1 < len(lines):
+                        nxt2 = lines[idx + offset + 1].strip()
+                        if nxt2 and not any(st in nxt2.replace(" ", "") for st in stop_section_kw) and not any(sk in nxt2.replace(" ", "") for sk in skip_line_kw):
+                            found2 = [d for d in re.findall(date_pat, nxt2) if _is_valid_approval_date(d)]
+                            if found2:
+                                return _normalize_date_str(found2[-1])
                     return _normalize_date_str(found[0])
 
     # 3. 준공인가 괄호 패턴 (예: (2018.06.15.) 준공인가)
